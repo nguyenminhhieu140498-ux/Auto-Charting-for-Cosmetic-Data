@@ -1,95 +1,69 @@
-# Excel Yield Analyzer — V1.8 Debug
+# Auto Charting for Cosmetic Data (v2.0.0)
 
-Excel Yield Analyzer analyzes measurement workbooks, compares measurement distributions, applies specification limits, and generates chart/report exports on macOS or Python 3.15.
+**Auto Charting for Cosmetic Data** is a cross-platform desktop application (macOS & Windows) for cosmetic measurement analysis, unit-to-vendor mapping, Single/Multi-Spec charting, Vendor Pass/Fail commonality summaries, Fail SN drill-down, and Excel/PDF reporting.
 
-## Latest V1.8 workflow
+## Key Features (v2.0.0)
 
-1. Open **Fleet Data** with `Open measurements…`.
-2. Select **Fleet Data - PE Format** or **Fleet Data - Insight Raw**.
-3. Select one or more worksheets.
-4. For Insight Raw, enter the Excel row containing the real column headers.
-5. Review the recognized unit key, vendor field, breakdown field, and numeric measurement columns.
-6. Configure a single specification or add multiple specification ranges.
-7. Build the charts and use the Fail SN table for focused analysis.
+- **Multilingual UI & Charts:** Instant live switching between **English**, **中文 (简体)**, and **Tiếng Việt**.
+- **Measurement Data Templates:**
+  - **Fleet Data - PE Format:** Automatic PE header recognition, automatic extraction/skipping of embedded `USL(mm)` / `LSL(mm)` rows, and one-click **Auto-Fill from Sheet Limits**.
+  - **Fleet Data - Insight Raw:** Raw-cell loader with live Excel row preview and automatic `SerialNumber` header-row detection; removes metadata/blank rows using Column C cleanup.
+- **Unit Mapping & Deduplication:** Smart overlap-based SN key auto-detection (e.g., `PAL_SN111` vs `PAL_SN`), optional fuzzy matching (`rapidfuzz`), and duplicate SN policies (`Keep last + NG`, `Keep last`, `Keep first`).
+- **7 Engineering Chart Types:** Multi-Line Trend Chart (faceted by Vendor × Breakdown), Vendor Comparison Chart, Average Trend Chart, Box Plot by Vendor (faceted), Histogram, Scatter Plot, and Control/SPC Chart.
+- **Crystal-Clear Multi-Spec Display:** Stepped tolerance lines with aligned shaded bands and collision-free pill badges for USL, LSL, and Target values — zero overlap, zero font errors, zero clipping.
+- **Smooth High-DPI Chart Preview:** Animated wheel/pinch/button zoom toward cursor, drag-to-pan, **Fit Frame** auto-resize mode, and **100%** view.
+- **Pass/Fail Drill-Down:** Pass units remain as a stable baseline; select one or multiple Fail SNs to overlay only those failing units on the chart.
+- **Accurate Commonality & Exports:** Both Single Spec and Multi Spec drive accurate Vendor Pass/Fail Commonality, Cp/Cpk/Yield statistics, Fail SN list, high-DPI PNG, PDF report, and multi-sheet Excel export.
 
-## Measurement import
-
-### Fleet Data - PE Format
-
-The existing PE-format parser and column-recognition workflow are preserved. The application reads the worksheet using the established PE detection algorithm.
-
-### Fleet Data - Insight Raw
-
-Insight Raw is read without automatic dataframe dtype inference. The application prompts for the **Excel row number** containing the column headers.
-
-- Example: enter `2`, `5`, `8`, or `12`.
-- The selected row becomes the dataframe header.
-- Data begins on the next row.
-- Rows with a blank, empty, whitespace-only, or NaN column C are removed.
-- The cleaned dataframe is reset with `reset_index(drop=True)`.
-- Measurement values are converted to numeric only when chart/statistical functions require it.
-
-## Pass/Fail chart behavior
-
-With **Show Fail / out-of-spec units** enabled:
-
-- Default: all Pass Units remain visible and no Fail Units are shown.
-- Select one Fail SN: all Pass Units remain visible; only that Fail SN is added/retained.
-- Select multiple Fail SNs: all Pass Units remain visible; only selected Fail SNs are shown.
-- Clear the Fail SN selection: return to Pass Units only.
-
-The chart uses Pass Units as the stable baseline population. Fail SNs are highlighted as foreground overlay units.
-
-## Main controls
-
-- **Unit/serial key:** identifies each unit in the Fail SN table and deduplication logic.
-- **Vendor field:** selects grouping/vendor values and chart facets.
-- **Breakdown field:** selects breakdown rows or units.
-- **Vendor values / Breakdown values:** filter the chart population.
-- **Numeric measurement columns:** select the measurement points to plot.
-- **Single Spec:** enter USL, Target/Nominal, and LSL.
-- **Multi Spec:** import/add specification ranges between named Start Point and End Point measurement columns.
-- **Fail SN table:** select one or multiple failing serial numbers.
-- **Build chart:** regenerates charts and summary tables.
-- **Save PNG / Save PDF / Export Excel:** exports the current chart or report contents.
-
-## Vendor Pass/Fail Commonality
-
-The Vendor Pass/Fail Commonality table remains visible and retains its existing Pass N, Fail N, percentages, and total calculations. It provides a consistent count check with the chart population.
-
-## Target/Nominal
-
-A green line represents the Target/Nominal value. Only the numeric Target/Nominal value is printed beside the line; the chart does not add the text `Target/Nominal:`.
-
-## Run from source on Python 3.15
+## Run from Source
 
 ```bash
-python3.15 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pytest -v
-python engineering_chart_analyzer_v18_debug.py
+python auto_charting_app.py
 ```
 
-## Build the macOS `.app` bundle
+## Build Installers (macOS & Windows)
+
+### macOS (`.app` + `.dmg` Installer)
 
 ```bash
-python3.15 build_macos_app.py
-open "dist/Excel Yield Analyzer V1.8.app"
+./build_macos.sh
+# or:
+python build_macos_installer.py
 ```
 
-The generated bundle is written to:
+Outputs in `dist/`:
+- `dist/Auto Charting for Cosmetic Data v2.0.0.app`
+- `dist/Auto-Charting-for-Cosmetic-Data-v2.0.0-macOS.dmg`
 
-```text
-dist/Excel Yield Analyzer V1.8.app
+### Windows (`Setup.exe` + Portable `.zip`)
+
+Run on Windows (install [Inno Setup 6](https://jrsoftware.org/isinfo.php) to compile the Setup `.exe`):
+
+```bat
+build_windows.bat
 ```
 
-## Generate this User Guide as a PowerPoint file
+Outputs in `dist/`:
+- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.0-Windows-Setup.exe`
+- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.0-Windows-Portable.zip`
+
+### Automated Release Builds (GitHub Actions)
+
+Tagging and pushing a version (`git tag v2.0.0 && git push origin v2.0.0`) automatically runs tests and builds both the macOS `.dmg` and Windows `Setup.exe` + Portable `.zip` via `.github/workflows/build-installers.yml`.
+
+## Generate PowerPoint User Guide
 
 ```bash
-python3.15 generate_user_guide_ppt.py
-open "Excel_Yield_Analyzer_V1.8_User_Guide.pptx"
+python generate_user_guide_ppt.py
 ```
 
-The generator creates `Excel_Yield_Analyzer_V1.8_User_Guide.pptx` in the repository root.
+Creates `Auto_Charting_for_Cosmetic_Data_v2.0.0_User_Guide.pptx`.
+
+## Version Management
+
+Update `APP_VERSION` in `version.py` and add an entry to `CHANGELOG.md` before each release. Window titles, footer badges, installers, reports, and the user guide automatically pick up the new version.

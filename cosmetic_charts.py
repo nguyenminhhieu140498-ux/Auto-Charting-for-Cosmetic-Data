@@ -1,0 +1,1549 @@
+"""Core analytics, spec validation, high-DPI charting, and reporting for Cosmetic Data."""
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+import re
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.font_manager as fm
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.figure import Figure
+import numpy as np
+import pandas as pd
+from openpyxl import Workbook, load_workbook
+from openpyxl.drawing.image import Image as XLImage
+from PIL import Image as PILImage
+
+from deduplication_fix import deduplicate_units
+from i18n import DEFAULT_LANGUAGE, tr
+from insight_raw_reader import read_insight_raw_sheet
+from version import APP_DISPLAY_TITLE
+
+CHART_TYPES = [
+    "Multi-Line Trend Chart",
+    "Vendor Comparison Chart",
+    "Average Trend Chart",
+    "Box Plot by Vendor",
+    "Histogram",
+    "Scatter Plot",
+    "Control/SPC Chart",
+]
+
+KEY_HINTS = (
+    "serial number",
+    "serial_number",
+    "serialnumber",
+    "unit id",
+    "unit_id",
+    "unitid",
+    "serial",
+    "sn",
+    "pal_sn111",
+    "pal_sn",
+    "fg_sn",
+    "unit_sn",
+)
+GROUP_HINTS = ("vendor", "supplier", "manufacturer", "maker")
+SPEC_COLUMNS = ["Start Point", "End Point", "USL", "Target", "LSL"]
+
+_LIMIT_ROW_PATTERN = re.compile(
+    r"^(usl|lsl|upper\s*limit|lower\s*limit|nominal|target)(\s*\([^)]*\))?$",
+    re.IGNORECASE,
+)
+_LAST_FONT_LANG: str | None = None
+_INSTALLED_FONTS: set[str] | None = None
+
+
+def configure_matplotlib_fonts(lang: str = DEFAULT_LANGUAGE) -> list[str]:
+    """Configure cross-platform CJK/Vietnamese/Latin fonts with zero missing glyphs."""
+    global _LAST_FONT_LANG, _INSTALLED_FONTS
+    if _LAST_FONT_LANG == lang:
+        return list(plt.rcParams.get("font.sans-serif", []))
+    if _INSTALLED_FONTS is None:
+        _INSTALLED_FONTS = {f.name for f in fm.fontManager.ttflist}
+    if lang == "zh":
+        preferred = [
+            "Hiragino Sans GB",
+            "Microsoft YaHei",
+            "PingFang SC",
+            "Arial Unicode MS",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
+            "SimHei",
+            "STHeiti",
+            "DejaVu Sans",
+            "Arial",
+        ]
+    else:
+        preferred = [
+            "DejaVu Sans",
+            "Arial Unicode MS",
+            "Segoe UI",
+            "Helvetica Neue",
+            "Hiragino Sans GB",
+            "Microsoft YaHei",
+            "PingFang SC",
+            "Arial",
+        ]
+    available = [name for name in preferred if name in _INSTALLED_FONTS]
+    if "DejaVu Sans" not in available:
+        available.append("DejaVu Sans")
+    plt.rcParams["font.family"] = "sans-serif"
+    plt.rcParams["font.sans-serif"] = available
+    plt.rcParams["axes.unicode_minus"] = False
+    plt.rcParams["axes.edgecolor"] = "#cbd5e1"
+    plt.rcParams["axes.linewidth"] = 0.85
+    plt.rcParams["grid.color"] = "#cbd5e1"
+    plt.rcParams["grid.linestyle"] = "-"
+    _LAST_FONT_LANG = lang
+    return available
+
+
+configure_matplotlib_fonts()
+
+
+def _norm_name(value) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).casefold())
+
+
+def _norm_key(value) -> str:
+    if pd.isna(value):
+        return ""
+    return re.sub(r"[^A-Z0-9]", "", re.sub(r"\.0+$", "", str(value).strip().upper()))
+
+
+def _is_sn_like_column(col_name: str) -> bool:
+    norm = _norm_name(col_name)
+    if not norm or "count" in norm or "compsn" in norm or "comp" in norm:
+        return False
+    if norm in {"sn", "serial", "serialno", "serialnumber", "unitid", "unitnumber", "palsn", "palsn111", "fgsn", "unitsn"}:
+        return True
+    if "serialnumber" in norm or norm.endswith("sn") or norm.startswith("palsn"):
+        return True
+    return False
+
+
+def detect_key_column(data: pd.DataFrame | None) -> str | None:
+    if data is None or data.empty:
+        return None
+    normalized = {_norm_name(c): str(c) for c in data.columns}
+    for hint in KEY_HINTS:
+        norm_hint = _norm_name(hint)
+        if norm_hint in normalized:
+            return normalized[norm_hint]
+    for col in data.columns:
+        if _is_sn_like_column(str(col)):
+            return str(col)
+    return None
+
+
+def detect_best_mapping_key(
+    unit_data: pd.DataFrame | None,
+    unit_key: str | None,
+    mapping_data: pd.DataFrame | None,
+) -> str | None:
+    """Choose the mapping SN column with highest overlap against loaded unit SNs."""
+    if mapping_data is None or mapping_data.empty:
+        return None
+    fallback = detect_key_column(mapping_data)
+    if unit_data is None or unit_data.empty or not unit_key or unit_key not in unit_data:
+        return fallback
+
+    sample_units = {
+        _norm_key(v)
+        for v in unit_data[unit_key].dropna().head(250)
+        if _norm_key(v)
+    }
+    if not sample_units:
+        return fallback
+
+    candidates = [str(c) for c in mapping_data.columns if _is_sn_like_column(str(c))]
+    if not candidates:
+        candidates = [str(c) for c in mapping_data.columns[:10]]
+
+    best_col = fallback
+    best_hits = 0
+    for col in candidates:
+        series = mapping_data[col].dropna()
+        if series.empty:
+            continue
+        col_keys = {_norm_key(v) for v in series.head(5000)}
+        hits = len(sample_units & col_keys)
+        if hits > best_hits:
+            best_hits = hits
+            best_col = col
+    return best_col
+
+
+def detect_group_column(data: pd.DataFrame | None) -> str | None:
+    if data is None:
+        return None
+    return next((str(c) for c in data.columns if any(h in _norm_name(c) for h in GROUP_HINTS)), None)
+
+
+def numeric_columns(data: pd.DataFrame) -> list[str]:
+    result = []
+    for c in data.columns:
+        series = data[c]
+        if pd.api.types.is_numeric_dtype(series):
+            if series.notna().any():
+                result.append(str(c))
+        else:
+            if pd.to_numeric(series, errors="coerce").notna().any():
+                result.append(str(c))
+    return result
+
+
+def extract_pe_limit_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, dict[str, float]], int]:
+    """Identify and separate pure USL/LSL metadata rows embedded at the top of PE sheets.
+
+    Returns (cleaned_frame, limits_by_col, skipped_row_count).
+    Ordinary blank-SN data rows without USL/LSL markers are preserved untouched.
+    """
+    if frame is None or frame.empty:
+        return frame, {}, 0
+
+    key_col = detect_key_column(frame)
+    scan_limit = min(8, len(frame))
+    limit_row_indices: list[int] = []
+    limits_by_col: dict[str, dict[str, float]] = {}
+
+    for pos in range(scan_limit):
+        row = frame.iloc[pos]
+        if key_col and pd.notna(row[key_col]) and str(row[key_col]).strip():
+            continue
+        kind = None
+        for val in row.tolist():
+            if pd.isna(val):
+                continue
+            text = str(val).strip()
+            match = _LIMIT_ROW_PATTERN.match(text)
+            if match:
+                token = match.group(1).casefold()
+                if "usl" in token or "upper" in token:
+                    kind = "USL"
+                elif "lsl" in token or "lower" in token:
+                    kind = "LSL"
+                else:
+                    kind = "Target"
+                break
+        if kind is not None:
+            limit_row_indices.append(pos)
+            for col in frame.columns:
+                num = pd.to_numeric(row[col], errors="coerce")
+                if pd.notna(num) and np.isfinite(float(num)):
+                    limits_by_col.setdefault(str(col), {})[kind] = float(num)
+
+    if not limit_row_indices:
+        return frame, {}, 0
+
+    drop_labels = frame.index[limit_row_indices]
+    cleaned = frame.drop(index=drop_labels).reset_index(drop=True)
+    return cleaned, limits_by_col, len(limit_row_indices)
+
+
+def build_spec_rows_from_sheet_limits(
+    columns: list[str],
+    limits_by_col: dict[str, dict[str, float]],
+) -> list[dict]:
+    """Group contiguous selected columns sharing identical USL/Target/LSL into Multi-Spec rows."""
+    if not columns or not limits_by_col:
+        return []
+    grouped: list[dict] = []
+    current = None
+    for col in columns:
+        entry = limits_by_col.get(col)
+        if not entry:
+            current = None
+            continue
+        usl = entry.get("USL")
+        target = entry.get("Target")
+        lsl = entry.get("LSL")
+        if usl is None and lsl is None and target is None:
+            current = None
+            continue
+        sig = (usl, target, lsl)
+        if current is not None and current["_sig"] == sig:
+            current["End Point"] = col
+        else:
+            current = {
+                "Start Point": col,
+                "End Point": col,
+                "USL": "" if usl is None else f"{usl:g}",
+                "Target": "" if target is None else f"{target:g}",
+                "LSL": "" if lsl is None else f"{lsl:g}",
+                "_sig": sig,
+            }
+            grouped.append(current)
+    for item in grouped:
+        item.pop("_sig", None)
+    return grouped
+
+
+def read_measurement_sheet(path, sheet_name, *, return_limits: bool = False):
+    """Keep normal row-1 headers; otherwise locate raw header using column C in rows 1-10."""
+    standard = pd.read_excel(path, sheet_name=sheet_name, header=0)
+    headers = [str(c).strip() for c in standard.columns]
+    meaningful = [c for c in headers if not c.casefold().startswith("unnamed:") and c not in {"", "nan"}]
+    if len(meaningful) >= 2:
+        standard.columns = headers
+        frame = standard
+    else:
+        raw = pd.read_excel(path, sheet_name=sheet_name, header=None)
+        if raw.shape[1] < 3:
+            raise ValueError("Raw measurement sheet must have a header row with data in column C.")
+        header_row = next(
+            (i for i in range(min(10, len(raw))) if pd.notna(raw.iat[i, 2]) and str(raw.iat[i, 2]).strip()),
+            None,
+        )
+        if header_row is None:
+            raise ValueError("Could not find the raw measurement header in column C within the first 10 rows.")
+        names = [
+            str(v).strip() if pd.notna(v) and str(v).strip() else f"Unnamed: {i}"
+            for i, v in enumerate(raw.iloc[header_row].tolist())
+        ]
+        frame = raw.iloc[header_row + 1:].copy()
+        frame.columns = names
+        frame = frame.dropna(how="all").reset_index(drop=True)
+
+    cleaned, limits_by_col, skipped = extract_pe_limit_rows(frame)
+    if return_limits:
+        return cleaned, limits_by_col, skipped
+    return cleaned
+
+
+def auto_map_units(
+    unit_data,
+    mapping_data,
+    unit_key=None,
+    mapping_key=None,
+    append_columns=None,
+    fuzzy=False,
+    fuzzy_threshold=90,
+):
+    if unit_data is None or mapping_data is None:
+        raise ValueError("Load both measurement and mapping worksheets first.")
+    unit_key = unit_key or detect_key_column(unit_data)
+    mapping_key = mapping_key or detect_best_mapping_key(unit_data, unit_key, mapping_data)
+    if not unit_key or unit_key not in unit_data:
+        raise ValueError("Select a valid unit serial-number column.")
+    if not mapping_key or mapping_key not in mapping_data:
+        raise ValueError("Select a valid mapping serial-number column.")
+    if not 0 <= int(fuzzy_threshold) <= 100:
+        raise ValueError("Fuzzy threshold must be between 0 and 100.")
+    if append_columns is None:
+        append_columns = [c for c in mapping_data.columns if c != mapping_key and c not in unit_data.columns]
+    append_columns = list(
+        dict.fromkeys(
+            c for c in append_columns
+            if c in mapping_data.columns and c != mapping_key and c not in unit_data.columns
+        )
+    )
+    right = mapping_data[[mapping_key, *append_columns]].copy()
+    right["__key"] = right[mapping_key].map(_norm_key)
+    right = right[right["__key"].ne("")].drop_duplicates("__key", keep="first")
+    lookup = right.set_index("__key")[append_columns]
+    lookup_index_set = set(lookup.index)
+    keys = list(lookup.index)
+    if fuzzy:
+        try:
+            from rapidfuzz import fuzz, process
+        except ImportError as exc:
+            raise ValueError("Install rapidfuzz to use fuzzy mapping.") from exc
+    keys_out, fuzzy_count = [], 0
+    for value in unit_data[unit_key]:
+        key = _norm_key(value)
+        if key in lookup_index_set:
+            keys_out.append(key)
+        elif fuzzy and key:
+            found = process.extractOne(key, keys, scorer=fuzz.ratio, score_cutoff=int(fuzzy_threshold))
+            keys_out.append(found[0] if found else None)
+            fuzzy_count += int(bool(found))
+        else:
+            keys_out.append(None)
+
+    base = unit_data.copy().reset_index(drop=True)
+    if append_columns:
+        metadata = lookup.reindex(keys_out).reset_index(drop=True)
+        result = pd.concat([base, metadata], axis=1)
+    else:
+        result = base
+
+    matched, total = sum(k is not None for k in keys_out), len(result)
+    return result, {
+        "unit_rows": total,
+        "matched_rows": matched,
+        "unmatched_rows": total - matched,
+        "match_rate_pct": matched / total * 100 if total else 0.0,
+        "unit_key": unit_key,
+        "mapping_key": mapping_key,
+        "mapped_columns": append_columns,
+        "fuzzy_matches": fuzzy_count,
+    }
+
+
+def _optional_float(value):
+    if value is None or (isinstance(value, str) and not value.strip()) or pd.isna(value):
+        return None
+    result = float(value)
+    if not np.isfinite(result):
+        raise ValueError("Spec values must be finite numbers.")
+    return result
+
+
+def validate_spec_ranges(spec_rows, categories):
+    """Validate spec intervals against X-axis positions; CSV row order is irrelevant."""
+    categories = list(categories)
+    positions = {str(value): i for i, value in enumerate(categories)}
+    ranges = []
+    for row in spec_rows:
+        start = str(row.get("Start Point", "")).strip()
+        end = str(row.get("End Point", "")).strip()
+        if not start or not end:
+            continue
+        if start not in positions or end not in positions:
+            raise ValueError(f"Spec range points must exist on the X-axis: {start} – {end}.")
+        lo, hi = positions[start], positions[end]
+        if lo > hi:
+            raise ValueError(f"Start Point must not come after End Point on the selected X-axis: {start} – {end}.")
+        usl, target, lsl = (_optional_float(row.get(k)) for k in ("USL", "Target", "LSL"))
+        if usl is not None and lsl is not None and usl <= lsl:
+            raise ValueError(f"USL must be greater than LSL in range {start} – {end}.")
+        ranges.append({
+            "Start Point": start,
+            "End Point": end,
+            "USL": usl,
+            "Target": target,
+            "LSL": lsl,
+            "start_index": lo,
+            "end_index": hi,
+        })
+    ranges.sort(key=lambda item: (item["start_index"], item["end_index"]))
+    previous_end = -1
+    for item in ranges:
+        if item["start_index"] <= previous_end:
+            raise ValueError(f"Spec ranges cannot overlap: {item['Start Point']} – {item['End Point']}.")
+        previous_end = item["end_index"]
+    return ranges
+
+
+def spec_limits_for_columns(columns, mode="Single Spec", usl=None, target=None, lsl=None, spec_ranges=None):
+    columns = list(columns)
+    if not columns:
+        return []
+    if mode != "Multi Spec":
+        if usl is not None and lsl is not None and usl <= lsl:
+            raise ValueError("USL must be greater than LSL.")
+        return [{
+            "Start Point": columns[0],
+            "End Point": columns[-1],
+            "USL": usl,
+            "Target": target,
+            "LSL": lsl,
+            "start_index": 0,
+            "end_index": len(columns) - 1,
+        }]
+    return validate_spec_ranges(spec_ranges or [], columns)
+
+
+def _column_spec_map(columns: list[str], usl=None, lsl=None, specs=None) -> dict[str, tuple[float | None, float | None]]:
+    """Map each measurement column name to its effective (USL, LSL)."""
+    if specs:
+        mapping: dict[str, tuple[float | None, float | None]] = {}
+        for spec in specs:
+            lo = int(spec["start_index"])
+            hi = int(spec["end_index"])
+            s_usl = spec.get("USL")
+            s_lsl = spec.get("LSL")
+            for col in columns[lo:hi + 1]:
+                mapping[col] = (s_usl, s_lsl)
+        return mapping
+    return {col: (usl, lsl) for col in columns}
+
+
+def compute_row_fail_mask(values: pd.DataFrame, columns: list[str], specs=None, usl=None, lsl=None) -> pd.Series:
+    """Compute boolean row-level Pass/Fail mask using Single or Multi Spec limits."""
+    fail = pd.Series(False, index=values.index, dtype=bool)
+    if specs:
+        for spec in specs:
+            seg = values.iloc[:, spec["start_index"]:spec["end_index"] + 1]
+            if spec.get("USL") is not None:
+                fail |= seg.gt(spec["USL"]).any(axis=1)
+            if spec.get("LSL") is not None:
+                fail |= seg.lt(spec["LSL"]).any(axis=1)
+    else:
+        if usl is not None:
+            fail |= values.gt(usl).any(axis=1)
+        if lsl is not None:
+            fail |= values.lt(lsl).any(axis=1)
+    return fail
+
+
+def _values(data, columns):
+    columns = list(columns)
+    if not columns:
+        raise ValueError("Select at least one measurement column.")
+    missing = [c for c in columns if c not in data]
+    if missing:
+        raise ValueError("Measurement column(s) not found: " + ", ".join(missing))
+    return data[columns].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+
+
+def _stats(array, usl=None, lsl=None):
+    x = np.asarray(array, dtype=float)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    mean = float(np.mean(x)) if n else np.nan
+    sd = float(np.std(x, ddof=1)) if n > 1 else np.nan
+    above = int((x > usl).sum()) if usl is not None else 0
+    below = int((x < lsl).sum()) if lsl is not None else 0
+    if usl is not None and lsl is not None:
+        failed = int(((x > usl) | (x < lsl)).sum())
+    elif usl is not None:
+        failed = above
+    elif lsl is not None:
+        failed = below
+    else:
+        failed = 0
+    within = float(np.std(np.diff(x), ddof=1) / np.sqrt(2)) if n > 2 else np.nan
+    cp = cpk = np.nan
+    if usl is not None and lsl is not None and np.isfinite(within) and within > 0:
+        cp = (usl - lsl) / (6 * within)
+        cpk = min((usl - mean) / (3 * within), (mean - lsl) / (3 * within))
+    q1, q3 = np.percentile(x, [25, 75]) if n else (np.nan, np.nan)
+    iqr = q3 - q1
+    return {
+        "Count": n,
+        "Mean": mean,
+        "Median": float(np.median(x)) if n else np.nan,
+        "Std Dev": sd,
+        "Min": float(np.min(x)) if n else np.nan,
+        "Max": float(np.max(x)) if n else np.nan,
+        "Range": float(np.ptp(x)) if n else np.nan,
+        "Cp": cp,
+        "Cpk": cpk,
+        "Pp": (usl - lsl) / (6 * sd) if usl is not None and lsl is not None and np.isfinite(sd) and sd > 0 else np.nan,
+        "Ppk": min((usl - mean) / (3 * sd), (mean - lsl) / (3 * sd)) if usl is not None and lsl is not None and np.isfinite(sd) and sd > 0 else np.nan,
+        "Above USL": above,
+        "Below LSL": below,
+        "Pass": n - failed,
+        "Fail": failed,
+        "Yield %": (n - failed) / n * 100 if n and (usl is not None or lsl is not None) else np.nan,
+        "Outlier Count": int(((x < q1 - 1.5 * iqr) | (x > q3 + 1.5 * iqr)).sum()) if n else 0,
+    }
+
+
+def analyze_measurements(data, columns, usl=None, lsl=None, specs=None):
+    """Calculate per-point and overall statistics supporting both Single and Multi Spec."""
+    columns = list(columns)
+    matrix = _values(data, columns)
+    col_specs = _column_spec_map(columns, usl=usl, lsl=lsl, specs=specs)
+
+    rows = []
+    total_above = 0
+    total_below = 0
+    total_failed = 0
+    total_checked = 0
+    any_spec_defined = False
+
+    for i, c in enumerate(columns):
+        c_usl, c_lsl = col_specs.get(c, (None, None))
+        st = _stats(matrix[:, i], c_usl, c_lsl)
+        rows.append({"Measurement Point": c, "USL": c_usl, "LSL": c_lsl, **st})
+        if c_usl is not None or c_lsl is not None:
+            any_spec_defined = True
+            total_above += st["Above USL"]
+            total_below += st["Below LSL"]
+            total_failed += st["Fail"]
+            total_checked += st["Count"]
+
+    stats = pd.DataFrame(rows)
+    if specs and len(specs) > 1:
+        overall = _stats(matrix.ravel(), None, None)
+        overall["Above USL"] = total_above
+        overall["Below LSL"] = total_below
+        overall["Fail"] = total_failed
+        overall["Pass"] = max(0, total_checked - total_failed)
+        overall["Yield %"] = (total_checked - total_failed) / total_checked * 100 if total_checked and any_spec_defined else np.nan
+    elif specs and len(specs) == 1:
+        overall = _stats(matrix.ravel(), specs[0].get("USL"), specs[0].get("LSL"))
+    else:
+        overall = _stats(matrix.ravel(), usl, lsl)
+    return stats, overall
+
+
+def _labels(series):
+    return series.astype("object").where(series.notna(), "(blank)").astype(str)
+
+
+def _group_labels(data, column):
+    if not column or column not in data:
+        return pd.Series("", index=data.index, dtype="object")
+    return _labels(data[column])
+
+
+def vendor_commonality_summary(data, columns, vendor_column, facet_column="", usl=None, lsl=None, specs=None):
+    """Return stable Vendor/Breakdown Pass/Fail counts for Single OR Multi Spec."""
+    cols = list(columns)
+    out_cols = ["Vendor", "Breakdown", "Fail N", "Fail % of Total", "Pass N", "Pass % of Total", "Total N"]
+    if not vendor_column or vendor_column not in data:
+        return pd.DataFrame(columns=out_cols)
+    values = data[cols].apply(pd.to_numeric, errors="coerce")
+    valid = values.notna().any(axis=1)
+    fail = compute_row_fail_mask(values, cols, specs=specs, usl=usl, lsl=lsl)
+    vendor = _group_labels(data, vendor_column)
+    breakdown = (
+        _group_labels(data, facet_column)
+        if facet_column and facet_column in data and facet_column != vendor_column
+        else pd.Series("All units", index=data.index)
+    )
+    frame = pd.DataFrame({"Vendor": vendor, "Breakdown": breakdown, "__fail": fail, "__valid": valid})
+    frame = frame.loc[frame["__valid"] & frame["Vendor"].ne("(blank)") & frame["Breakdown"].ne("(blank)")]
+    if frame.empty:
+        return pd.DataFrame(columns=out_cols)
+    grouped = (
+        frame.groupby(["Vendor", "Breakdown", "__fail"], observed=True)
+        .size()
+        .unstack("__fail", fill_value=0)
+        .reindex(columns=[False, True], fill_value=0)
+    )
+    result = grouped.reset_index()
+    result["Pass N"] = grouped[False].to_numpy()
+    result["Fail N"] = grouped[True].to_numpy()
+    total = int(result["Pass N"].sum() + result["Fail N"].sum())
+    result["Pass % of Total"] = result["Pass N"] / total * 100 if total else 0.0
+    result["Fail % of Total"] = result["Fail N"] / total * 100 if total else 0.0
+    result["Total N"] = result["Pass N"] + result["Fail N"]
+    return result[out_cols].sort_values(["Vendor", "Breakdown"], kind="stable").reset_index(drop=True)
+
+
+def vendor_summary(data, columns, group_column, usl=None, lsl=None, specs=None):
+    return vendor_commonality_summary(data, columns, group_column, "", usl, lsl, specs=specs)
+
+
+def fail_sn_list(data, columns, key_column, specs):
+    """Return every (Fail SN, Fail position, Fail value) exceeding USL or below LSL."""
+    output = []
+    if not key_column or key_column not in data or not specs:
+        return pd.DataFrame(columns=["Fail SN", "Fail position", "Fail value"])
+    cols = list(columns)
+    vals = data[cols].apply(pd.to_numeric, errors="coerce")
+    for spec in specs:
+        s_usl = spec.get("USL")
+        s_lsl = spec.get("LSL")
+        if s_usl is None and s_lsl is None:
+            continue
+        for column in cols[spec["start_index"]:spec["end_index"] + 1]:
+            series = vals[column]
+            mask = pd.Series(False, index=data.index, dtype=bool)
+            if s_usl is not None:
+                mask |= series.notna() & (series > s_usl)
+            if s_lsl is not None:
+                mask |= series.notna() & (series < s_lsl)
+            for index in data.index[mask]:
+                sn_val = data.at[index, key_column]
+                output.append({
+                    "Fail SN": "" if pd.isna(sn_val) else str(sn_val),
+                    "Fail position": column,
+                    "Fail value": float(series.at[index]),
+                })
+    return pd.DataFrame(output, columns=["Fail SN", "Fail position", "Fail value"])
+
+
+def compose_pass_fail_data(data, key_column, columns, specs, selected_fail_sns=None):
+    """Keep all Pass Units as stable baseline; overlay all or selected Fail Units."""
+    if data is None or data.empty or not key_column or key_column not in data:
+        return data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+    if not selected_fail_sns:
+        return data.copy()
+    failures = fail_sn_list(data, columns, key_column, specs)
+    fail_keys = {_norm_key(v) for v in failures["Fail SN"] if _norm_key(v)} if not failures.empty else set()
+    selected_keys = {_norm_key(v) for v in selected_fail_sns if _norm_key(v)}
+    normalized = data[key_column].map(_norm_key)
+    keep = ~normalized.isin(fail_keys) | normalized.isin(selected_keys & fail_keys)
+    return data.loc[keep].copy()
+
+
+def dashboard_findings(data, columns, group_column="", usl=None, lsl=None, specs=None):
+    cols = list(columns)
+    values = data[cols].apply(pd.to_numeric, errors="coerce")
+    col_specs = _column_spec_map(cols, usl=usl, lsl=lsl, specs=specs)
+    bad = pd.DataFrame(False, index=data.index, columns=values.columns)
+    for col in cols:
+        c_usl, c_lsl = col_specs.get(col, (None, None))
+        if c_usl is not None:
+            bad[col] |= values[col].gt(c_usl)
+        if c_lsl is not None:
+            bad[col] |= values[col].lt(c_lsl)
+    rows = [
+        {"Finding": "Top Fail Measurement Point", "Category": c, "Count": int(bad[c].sum())}
+        for c in bad
+        if bad[c].any()
+    ]
+    if bad.to_numpy().any() and group_column in data:
+        counts = _group_labels(data, group_column).loc[bad.any(axis=1)].value_counts().drop("(blank)", errors="ignore")
+        if not counts.empty:
+            rows.append({"Finding": "Top Fail Vendor", "Category": counts.index[0], "Count": int(counts.iloc[0])})
+    return pd.DataFrame(rows, columns=["Finding", "Category", "Count"])
+
+
+# ---------------------------------------------------------------------------
+# Multi-Spec anti-overlap rendering helpers
+# ---------------------------------------------------------------------------
+
+def _merge_contiguous_runs(specs: list[dict], key: str) -> list[dict]:
+    """Merge adjacent spec ranges that share the exact same numeric value for `key`."""
+    runs: list[dict] = []
+    for spec in specs:
+        val = spec.get(key)
+        if val is None:
+            continue
+        lo, hi = int(spec["start_index"]), int(spec["end_index"])
+        if runs and runs[-1]["end_index"] + 1 == lo and np.isclose(runs[-1]["value"], val, rtol=0, atol=1e-12):
+            runs[-1]["end_index"] = hi
+        else:
+            runs.append({"start_index": lo, "end_index": hi, "value": float(val)})
+    return runs
+
+
+def _segment_x_bounds(lo: int, hi: int, n_cols: int) -> tuple[float, float]:
+    """Compute data-space x bounds so adjacent segments meet seamlessly at i+0.5."""
+    x0 = max(-0.48, lo - 0.5)
+    x1 = min(n_cols - 0.52, hi + 0.5)
+    if x1 <= x0:
+        x0, x1 = lo - 0.4, lo + 0.4
+    return x0, x1
+
+
+def _pad_y_limits_for_specs(ax, specs: list[dict]) -> tuple[float, float]:
+    """Ensure generous top/bottom breathing room so USL/LSL labels never clip or crowd data."""
+    ax.autoscale_view()
+    y_lo, y_hi = ax.get_ylim()
+    spec_vals = [
+        float(spec[k])
+        for spec in specs
+        for k in ("USL", "LSL", "Target")
+        if spec.get(k) is not None
+    ]
+    if spec_vals:
+        y_lo = min(y_lo, min(spec_vals))
+        y_hi = max(y_hi, max(spec_vals))
+    span = y_hi - y_lo
+    if not np.isfinite(span) or span <= 1e-12:
+        span = max(abs(y_hi) * 0.2, 1.0)
+    has_multi = len(specs) > 1
+    pad_frac = 0.24 if has_multi else 0.16
+    new_lo = y_lo - span * pad_frac
+    new_hi = y_hi + span * pad_frac
+    ax.set_ylim(new_lo, new_hi)
+    return new_lo, new_hi
+
+
+def _compute_global_ylim(values: pd.DataFrame, specs: list[dict]) -> tuple[float, float]:
+    """Compute a single clean Y-axis range across all plotted data + specs with label headroom."""
+    arr = values.to_numpy(dtype=float)
+    finite = arr[np.isfinite(arr)]
+    lo_candidates = [float(np.min(finite))] if finite.size else []
+    hi_candidates = [float(np.max(finite))] if finite.size else []
+    for spec in specs:
+        for k in ("USL", "LSL", "Target"):
+            v = spec.get(k)
+            if v is not None and np.isfinite(float(v)):
+                lo_candidates.append(float(v))
+                hi_candidates.append(float(v))
+    if not lo_candidates:
+        return (-1.0, 1.0)
+    y_lo = min(lo_candidates)
+    y_hi = max(hi_candidates)
+    span = y_hi - y_lo
+    if not np.isfinite(span) or span <= 1e-12:
+        span = max(abs(y_hi) * 0.25, 1.0)
+    pad_frac = 0.24 if len(specs) > 1 else 0.16
+    return (y_lo - span * pad_frac, y_hi + span * pad_frac)
+
+
+def _draw_specs(ax, columns, specs, *, panel_cols: int = 1, panel_rows: int = 1, fixed_ylim: tuple[float, float] | None = None):
+    """Draw crisp stepped spec lines, aligned tolerance bands, and collision-free value pills."""
+    if not specs:
+        return
+    n_cols = max(1, len(columns))
+    ax.set_xlim(-0.6, n_cols - 0.4)
+
+    # 1. Draw data-coordinate shaded tolerance bands (aligned pixel-perfectly to spec lines)
+    for spec in specs:
+        usl_v, lsl_v = spec.get("USL"), spec.get("LSL")
+        if usl_v is not None and lsl_v is not None:
+            x0, x1 = _segment_x_bounds(spec["start_index"], spec["end_index"], n_cols)
+            ax.fill_between(
+                [x0, x1], [lsl_v, lsl_v], [usl_v, usl_v],
+                color="#38bdf8", alpha=0.11, zorder=0, linewidth=0,
+            )
+
+    # 2. Merge contiguous equal-value runs for crisp stepped USL, LSL, and Target lines
+    usl_runs = _merge_contiguous_runs(specs, "USL")
+    lsl_runs = _merge_contiguous_runs(specs, "LSL")
+    target_runs = _merge_contiguous_runs(specs, "Target")
+
+    usl_color = "#dc2626"
+    lsl_color = "#dc2626"
+    target_color = "#16a34a"
+
+    def draw_step_runs(runs: list[dict], color: str, label: str, linestyle: str, lw: float):
+        for idx, run in enumerate(runs):
+            x0, x1 = _segment_x_bounds(run["start_index"], run["end_index"], n_cols)
+            ax.plot(
+                [x0, x1], [run["value"], run["value"]],
+                linestyle=linestyle, linewidth=lw, color=color, zorder=6,
+                label=label if idx == 0 else "_nolegend_",
+            )
+            # Connect adjacent step transitions with a crisp vertical dashed riser
+            if idx > 0:
+                prev = runs[idx - 1]
+                if prev["end_index"] + 1 == run["start_index"]:
+                    ax.plot(
+                        [x0, x0], [prev["value"], run["value"]],
+                        linestyle=":", linewidth=1.0, color=color, alpha=0.65, zorder=5,
+                        label="_nolegend_",
+                    )
+
+    draw_step_runs(usl_runs, usl_color, "USL", "--", 1.5)
+    draw_step_runs(lsl_runs, lsl_color, "LSL", "--", 1.5)
+    draw_step_runs(target_runs, target_color, "Target", "-.", 1.35)
+
+    # 3. Set Y-limits cleanly ONCE (avoiding cumulative expansion on sharey=True subplots!)
+    if fixed_ylim is not None:
+        y_min, y_max = fixed_ylim
+        ax.set_ylim(y_min, y_max)
+    else:
+        y_min, y_max = _pad_y_limits_for_specs(ax, specs)
+    y_span = max(1e-9, y_max - y_min)
+    x_min, x_max = ax.get_xlim()
+    x_span = max(1e-9, x_max - x_min)
+
+    # Scale label font gently when there are many facet panels
+    density_penalty = max(panel_cols - 1, panel_rows - 1)
+    fontsize = max(6.8, 8.2 - 0.35 * density_penalty)
+
+    # Approximate label box dimensions in normalized axes coordinates (0..1)
+    # Using conservative widths so labels NEVER touch or overlap even in multi-panel layouts
+    char_w_frac = 0.0135 * (fontsize / 8.0) * (1.0 + 0.14 * max(0, panel_cols - 1))
+    box_h_frac = 0.058 * (fontsize / 8.0) * (1.0 + 0.15 * max(0, panel_rows - 1))
+
+    placed_boxes: list[tuple[float, float, float, float]] = []
+
+    def overlaps_any(bx0: float, bx1: float, by0: float, by1: float) -> bool:
+        for ox0, ox1, oy0, oy1 in placed_boxes:
+            if not (bx1 < ox0 - 0.008 or bx0 > ox1 + 0.008 or by1 < oy0 - 0.006 or by0 > oy1 + 0.006):
+                return True
+        return False
+
+    def place_badge(
+        x_anchor: float,
+        y_val: float,
+        text: str,
+        color: str,
+        direction: int,  # +1 above line, -1 below line, 0 right/inline
+        preferred_ha: str = "center",
+    ):
+        w_frac = max(0.055, (len(text) + 1.8) * char_w_frac)
+        x_frac = (x_anchor - x_min) / x_span
+        y_frac = (y_val - y_min) / y_span
+
+        # Clamp alignment at left/right edges so badges NEVER clip past spines
+        ha = preferred_ha
+        if ha == "center":
+            if x_frac - w_frac / 2 < 0.012:
+                ha = "left"
+                x_frac = max(0.012, x_frac)
+            elif x_frac + w_frac / 2 > 0.988:
+                ha = "right"
+                x_frac = min(0.988, x_frac)
+        elif ha == "left":
+            x_frac = max(0.012, min(0.988 - w_frac, x_frac))
+        elif ha == "right":
+            x_frac = min(0.988, max(0.012 + w_frac, x_frac))
+
+        def x_interval(xf: float, align: str) -> tuple[float, float]:
+            if align == "left":
+                return xf, xf + w_frac
+            if align == "right":
+                return xf - w_frac, xf
+            return xf - w_frac / 2, xf + w_frac / 2
+
+        # Candidate vertical tiers (normalized axes fractions away from the line)
+        if direction > 0:
+            y_tiers = [0.018, 0.088, 0.158, -0.085, 0.225]
+        elif direction < 0:
+            y_tiers = [-0.018, -0.088, -0.158, 0.085, -0.225]
+        else:
+            y_tiers = [0.0, 0.068, -0.068, 0.136, -0.136]
+
+        chosen_x = x_frac
+        chosen_y = y_frac
+        chosen_ha = ha
+        chosen_dir = direction
+        found = False
+
+        for tier_dy in y_tiers:
+            if tier_dy > 0:
+                by0 = y_frac + tier_dy
+                by1 = by0 + box_h_frac
+                va = "bottom"
+            elif tier_dy < 0:
+                by1 = y_frac + tier_dy
+                by0 = by1 - box_h_frac
+                va = "top"
+            else:
+                by0 = y_frac - box_h_frac / 2
+                by1 = y_frac + box_h_frac / 2
+                va = "center"
+
+            if by0 < 0.01 or by1 > 0.99:
+                continue
+
+            # Try original x, then small horizontal nudges if needed
+            for dx in (0.0, 0.04, -0.04, 0.08, -0.08):
+                cand_x = x_frac + dx
+                bx0, bx1 = x_interval(cand_x, ha)
+                if bx0 < 0.008 or bx1 > 0.992:
+                    continue
+                if not overlaps_any(bx0, bx1, by0, by1):
+                    chosen_x = cand_x
+                    chosen_y = y_frac + tier_dy
+                    chosen_ha = ha
+                    chosen_dir = 1 if va == "bottom" else (-1 if va == "top" else 0)
+                    placed_boxes.append((bx0, bx1, by0, by1))
+                    found = True
+                    break
+            if found:
+                break
+
+        if not found:
+            # Fallback inside bounds
+            chosen_y = min(0.95, max(0.05, y_frac + (0.02 if direction >= 0 else -0.02)))
+            bx0, bx1 = x_interval(chosen_x, chosen_ha)
+            placed_boxes.append((bx0, bx1, chosen_y - box_h_frac / 2, chosen_y + box_h_frac / 2))
+
+        target_x_data = x_min + chosen_x * x_span
+        target_y_data = y_min + chosen_y * y_span
+        va_final = "bottom" if chosen_dir > 0 else ("top" if chosen_dir < 0 else "center")
+
+        need_leader = abs(chosen_y - y_frac) > 0.055 or abs(chosen_x - (x_anchor - x_min) / x_span) > 0.025
+        arrowprops = (
+            dict(arrowstyle="-", color=color, lw=0.75, alpha=0.75, shrinkA=1, shrinkB=1)
+            if need_leader
+            else None
+        )
+        ax.annotate(
+            text,
+            xy=(x_anchor, y_val),
+            xytext=(target_x_data, target_y_data),
+            textcoords="data",
+            color=color,
+            fontsize=fontsize,
+            fontweight="bold",
+            ha=chosen_ha,
+            va=va_final,
+            zorder=15,
+            arrowprops=arrowprops,
+            bbox=dict(
+                boxstyle="round,pad=0.20",
+                facecolor="#ffffff",
+                edgecolor=color,
+                alpha=0.94,
+                linewidth=0.75,
+            ),
+        )
+
+    # 4. Place USL labels (clean pill badges above each merged USL run)
+    is_multi = len(usl_runs) > 1 or len(lsl_runs) > 1
+    for idx, run in enumerate(usl_runs):
+        x0, x1 = _segment_x_bounds(run["start_index"], run["end_index"], n_cols)
+        mid = (x0 + x1) / 2.0
+        width = run["end_index"] - run["start_index"] + 1
+        pref_ha = "left" if (idx == 0 and width <= max(4, n_cols * 0.08)) else (
+            "right" if (idx == len(usl_runs) - 1 and width <= max(4, n_cols * 0.08)) else "center"
+        )
+        anchor_x = x0 + 0.1 if pref_ha == "left" else (x1 - 0.1 if pref_ha == "right" else mid)
+        label_txt = f"USL {run['value']:g}" if (not is_multi or width >= 4) else f"{run['value']:g}"
+        place_badge(anchor_x, run["value"], label_txt, usl_color, direction=+1, preferred_ha=pref_ha)
+
+    # 5. Place LSL labels (clean pill badges below each merged LSL run)
+    for idx, run in enumerate(lsl_runs):
+        x0, x1 = _segment_x_bounds(run["start_index"], run["end_index"], n_cols)
+        mid = (x0 + x1) / 2.0
+        width = run["end_index"] - run["start_index"] + 1
+        pref_ha = "left" if (idx == 0 and width <= max(4, n_cols * 0.08)) else (
+            "right" if (idx == len(lsl_runs) - 1 and width <= max(4, n_cols * 0.08)) else "center"
+        )
+        anchor_x = x0 + 0.1 if pref_ha == "left" else (x1 - 0.1 if pref_ha == "right" else mid)
+        label_txt = f"LSL {run['value']:g}" if (not is_multi or width >= 4) else f"{run['value']:g}"
+        place_badge(anchor_x, run["value"], label_txt, lsl_color, direction=-1, preferred_ha=pref_ha)
+
+    # 6. Place Target/Nominal numeric-only labels (V1.8 rule: numeric value only, clean pill)
+    for idx, run in enumerate(target_runs):
+        x0, x1 = _segment_x_bounds(run["start_index"], run["end_index"], n_cols)
+        if len(target_runs) == 1:
+            # Uniform target across the panel: place cleanly on the right side
+            anchor_x = x1 - 0.15
+            pref_ha = "right"
+        else:
+            anchor_x = (x0 + x1) / 2.0
+            pref_ha = "center"
+        place_badge(anchor_x, run["value"], f"{run['value']:g}", target_color, direction=0, preferred_ha=pref_ha)
+
+
+def _apply_smart_xticks(ax, columns: list[str], specs: list[dict], *, rotation: int = 75):
+    """Set readable X-axis ticks without overlapping text, preserving all spec boundaries."""
+    n = len(columns)
+    x = np.arange(n)
+    if n <= 45:
+        ax.set_xticks(x, columns, rotation=rotation, ha="right", fontsize=7.5)
+        return
+    if n <= 85:
+        ax.set_xticks(x, columns, rotation=90, ha="center", fontsize=6.4)
+        return
+    # Very dense (>85 columns): thin ticks cleanly while ALWAYS keeping spec boundaries & endpoints
+    step = max(2, int(np.ceil(n / 60)))
+    keep = set(range(0, n, step))
+    keep.add(0)
+    keep.add(n - 1)
+    for sp in specs:
+        keep.add(int(sp["start_index"]))
+        keep.add(int(sp["end_index"]))
+    indices = sorted(keep)
+    ax.set_xticks(indices, [columns[i] for i in indices], rotation=90, ha="center", fontsize=6.2)
+
+
+def _boxplot_with_compatible_labels(ax, distributions, positions, labels, **kwargs):
+    import inspect
+    parameters = inspect.signature(ax.boxplot).parameters
+    label_keyword = "tick_labels" if "tick_labels" in parameters else "labels"
+    return ax.boxplot(distributions, positions=positions, **{label_keyword: labels}, **kwargs)
+
+
+def render_facet_chart(
+    data,
+    columns,
+    *,
+    vendor_column,
+    facet_column="",
+    usl=None,
+    lsl=None,
+    target=None,
+    sample_limit=350,
+    figure=None,
+    vendor_values=None,
+    facet_values=None,
+    highlight_oos=True,
+    spec_ranges=None,
+    spec_mode="Single Spec",
+    lang: str = DEFAULT_LANGUAGE,
+):
+    """Render high-clarity Vendor x Breakdown faceted Multi-Line Trend Chart."""
+    configure_matplotlib_fonts(lang)
+    columns = list(columns)
+    if vendor_column not in data:
+        raise ValueError("Choose a vendor/group column for the breakdown chart.")
+    values = data[columns].apply(pd.to_numeric, errors="coerce")
+    vendors_all = _group_labels(data, vendor_column)
+    facets_all = (
+        _group_labels(data, facet_column)
+        if facet_column and facet_column in data
+        else pd.Series(tr("all_units", lang), index=data.index)
+    )
+    vendors = list(vendor_values) if vendor_values is not None else [x for x in vendors_all.unique() if x != "(blank)"]
+    facets = list(facet_values) if facet_values is not None else [x for x in facets_all.unique() if x != "(blank)"]
+    vendors = vendors[:8] or ["(no selected vendors)"]
+    facets = facets[:8] or ["(no selected breakdowns)"]
+    specs = spec_limits_for_columns(columns, spec_mode, usl, target, lsl, spec_ranges)
+    failed = compute_row_fail_mask(values, columns, specs=specs)
+
+    n_rows, n_cols_grid = len(facets), len(vendors)
+    fig_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
+    fig_h = min(12.5, max(6.4, 3.6 * n_rows + 1.3))
+    fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+    if figure is not None:
+        fig.set_size_inches(fig_w, fig_h)
+    fig.clear()
+    fig.patch.set_facecolor("#ffffff")
+
+    global_ylim = _compute_global_ylim(values, specs)
+    axes = fig.subplots(n_rows, n_cols_grid, squeeze=False, sharex=True, sharey=True)
+    x = np.arange(len(columns))
+    pass_label_added = False
+    fail_label_added = False
+
+    for r, facet in enumerate(facets):
+        for c, vendor in enumerate(vendors):
+            ax = axes[r, c]
+            ax.set_facecolor("#fbfdff")
+            ids = np.flatnonzero((vendors_all.eq(vendor) & facets_all.eq(facet)).to_numpy())
+            # Plot Pass units first (background), then Fail units on top (foreground)
+            fail_ids = [idx for idx in ids if bool(failed.iloc[idx])]
+            pass_ids = [idx for idx in ids if not bool(failed.iloc[idx])]
+            if len(pass_ids) > sample_limit:
+                sel = np.linspace(0, len(pass_ids) - 1, sample_limit, dtype=int)
+                pass_ids = [pass_ids[i] for i in sel]
+
+            for idx in pass_ids:
+                lbl = tr("legend_pass", lang) if not pass_label_added else "_nolegend_"
+                pass_label_added = True
+                ax.plot(
+                    x, values.iloc[idx].to_numpy(dtype=float),
+                    color="#3b82f6", linewidth=0.72, alpha=0.30, zorder=2, label=lbl,
+                )
+            for idx in fail_ids:
+                lbl = tr("legend_fail", lang) if not fail_label_added else "_nolegend_"
+                fail_label_added = True
+                ax.plot(
+                    x, values.iloc[idx].to_numpy(dtype=float),
+                    color="#dc2626" if highlight_oos else "#3b82f6",
+                    linewidth=1.75 if highlight_oos else 0.72,
+                    alpha=0.95 if highlight_oos else 0.30,
+                    zorder=4, label=lbl,
+                )
+
+            _draw_specs(ax, columns, specs, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
+            n_total_panel = len(ids)
+            n_fail_panel = len(fail_ids)
+            subtitle = f" (n={n_total_panel}, Fail={n_fail_panel})" if n_total_panel else " (n=0)"
+            ax.set_title(f"{vendor_column}: {vendor}{subtitle}", fontsize=9.5, fontweight="bold", color="#1e293b", pad=8)
+            ax.grid(True, alpha=0.28, linewidth=0.6)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+            if c == 0:
+                ax.set_ylabel(
+                    f"{facet_column or 'Breakdown'}: {facet}\n{tr('axis_meas_value', lang)}",
+                    fontsize=8.5, color="#334155",
+                )
+            if r == n_rows - 1:
+                _apply_smart_xticks(ax, columns, specs)
+                ax.set_xlabel(tr("axis_meas_point", lang), fontsize=8.5, color="#334155")
+
+    title_main = tr("chart_Multi-Line Trend Chart", lang)
+    title_suffix = f" — {vendor_column}" + (f" × {facet_column}" if facet_column else "")
+    fig.suptitle(f"{title_main}{title_suffix}", fontsize=12.5, fontweight="bold", color="#0f172a", y=0.985)
+
+    handles, labels = [], []
+    for ax in axes.ravel():
+        h, l = ax.get_legend_handles_labels()
+        for hi_item, li_item in zip(h, l):
+            if li_item not in labels and li_item != "_nolegend_":
+                handles.append(hi_item)
+                labels.append(li_item)
+    if handles:
+        fig.legend(
+            handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.955),
+            ncol=min(6, len(handles)), frameon=True, facecolor="#ffffff",
+            edgecolor="#e2e8f0", fontsize=8.5,
+        )
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.925))
+    return fig
+
+
+def render_boxplot_facets(
+    data,
+    columns,
+    *,
+    vendor_column,
+    facet_column="",
+    figure=None,
+    vendor_values=None,
+    facet_values=None,
+    spec_ranges=None,
+    spec_mode="Single Spec",
+    usl=None,
+    lsl=None,
+    target=None,
+    lang: str = DEFAULT_LANGUAGE,
+):
+    """Render Box Plot as one crisp panel per Vendor × Breakdown pair."""
+    configure_matplotlib_fonts(lang)
+    columns = list(columns)
+    if not columns:
+        raise ValueError("Select at least one numeric measurement column.")
+    if not vendor_column or vendor_column not in data:
+        raise ValueError("Choose a vendor field for box plots.")
+
+    values = data[columns].apply(pd.to_numeric, errors="coerce")
+    vendors_all = _group_labels(data, vendor_column)
+    facets_all = (
+        _group_labels(data, facet_column)
+        if facet_column and facet_column in data
+        else pd.Series(tr("all_units", lang), index=data.index)
+    )
+    vendors = list(vendor_values) if vendor_values is not None else [x for x in vendors_all.unique() if x != "(blank)"]
+    facets = list(facet_values) if facet_values is not None else [x for x in facets_all.unique() if x != "(blank)"]
+    vendors = vendors[:8] or ["(no selected vendors)"]
+    facets = facets[:8] or ["(no selected breakdowns)"]
+    specs = spec_limits_for_columns(columns, spec_mode, usl, target, lsl, spec_ranges)
+
+    n_rows, n_cols_grid = len(facets), len(vendors)
+    fig_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
+    fig_h = min(12.5, max(6.4, 3.8 * n_rows + 1.3))
+    fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+    if figure is not None:
+        fig.set_size_inches(fig_w, fig_h)
+    fig.clear()
+    fig.patch.set_facecolor("#ffffff")
+
+    global_ylim = _compute_global_ylim(values, specs)
+    axes = fig.subplots(n_rows, n_cols_grid, squeeze=False, sharey=True)
+    for row, facet in enumerate(facets):
+        for col, vendor in enumerate(vendors):
+            ax = axes[row, col]
+            ax.set_facecolor("#fbfdff")
+            mask = vendors_all.eq(vendor) & facets_all.eq(facet)
+            distributions = [values.loc[mask, name].dropna().to_numpy(dtype=float) for name in columns]
+            nonempty = [idx for idx, array in enumerate(distributions) if len(array)]
+            if nonempty:
+                _boxplot_with_compatible_labels(
+                    ax,
+                    [distributions[idx] for idx in nonempty],
+                    nonempty,
+                    [columns[idx] for idx in nonempty],
+                    showfliers=True,
+                    patch_artist=True,
+                    boxprops={"facecolor": "#dbeafe", "edgecolor": "#2563eb", "linewidth": 0.9},
+                    medianprops={"color": "#1d4ed8", "linewidth": 1.3},
+                    whiskerprops={"color": "#64748b", "linewidth": 0.8},
+                    capprops={"color": "#64748b", "linewidth": 0.8},
+                    flierprops={"marker": "o", "markersize": 2.8, "markerfacecolor": "#ef4444", "markeredgecolor": "none", "alpha": 0.7},
+                )
+            else:
+                ax.text(0.5, 0.5, tr("no_measurements", lang), ha="center", va="center", transform=ax.transAxes, color="#64748b")
+            _draw_specs(ax, columns, specs, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
+            ax.set_title(
+                f"{vendor_column}: {vendor}\n{facet_column or 'Breakdown'}: {facet}",
+                fontsize=9.2, fontweight="bold", color="#1e293b", pad=7,
+            )
+            ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color="#334155")
+            _apply_smart_xticks(ax, columns, specs, rotation=65)
+            ax.grid(axis="y", alpha=0.28, linewidth=0.6)
+            ax.spines["top"].set_visible(False)
+            ax.spines["right"].set_visible(False)
+
+    fig.suptitle(
+        f"{tr('chart_Box Plot by Vendor', lang)} — {vendor_column}" + (f" × {facet_column}" if facet_column else ""),
+        fontsize=12.5, fontweight="bold", color="#0f172a", y=0.985,
+    )
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.945))
+    return fig
+
+
+def render_chart(
+    data,
+    columns,
+    chart_type,
+    *,
+    group_column="",
+    id_column="",
+    vendor_column="",
+    bm_column="",
+    usl=None,
+    lsl=None,
+    target=None,
+    highlight_oos=True,
+    selected_vendor="",
+    sample_limit=500,
+    figure=None,
+    spec_ranges=None,
+    spec_mode="Single Spec",
+    lang: str = DEFAULT_LANGUAGE,
+):
+    """Render any of the 7 engineering chart types with crisp styling and clear specs."""
+    configure_matplotlib_fonts(lang)
+    columns = list(columns)
+    if not columns:
+        raise ValueError("Select at least one numeric measurement column.")
+    values = data[columns].apply(pd.to_numeric, errors="coerce")
+    specs = spec_limits_for_columns(columns, spec_mode, usl, target, lsl, spec_ranges)
+    failed = compute_row_fail_mask(values, columns, specs=specs)
+
+    fig_w = min(18.0, max(12.5, 11.5 + (len(columns) * 0.08 if len(columns) > 30 else 0)))
+    fig_h = 7.2
+    fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+    if figure is not None:
+        fig.set_size_inches(fig_w, fig_h)
+    fig.clear()
+    fig.patch.set_facecolor("#ffffff")
+
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#fbfdff")
+    x = np.arange(len(columns))
+    labels = _group_labels(data, group_column) if group_column and group_column in data else None
+
+    if chart_type == "Multi-Line Trend Chart":
+        ids = np.arange(len(data))
+        fail_ids = [i for i in ids if bool(failed.iloc[i])]
+        pass_ids = [i for i in ids if not bool(failed.iloc[i])]
+        if len(pass_ids) > sample_limit:
+            sel = np.linspace(0, len(pass_ids) - 1, sample_limit, dtype=int)
+            pass_ids = [pass_ids[i] for i in sel]
+        for idx_p, i in enumerate(pass_ids):
+            ax.plot(
+                x, values.iloc[i].to_numpy(dtype=float),
+                color="#3b82f6", alpha=0.32, linewidth=0.75, zorder=2,
+                label=tr("legend_pass", lang) if idx_p == 0 else "_nolegend_",
+            )
+        for idx_f, i in enumerate(fail_ids):
+            ax.plot(
+                x, values.iloc[i].to_numpy(dtype=float),
+                color="#dc2626" if highlight_oos else "#3b82f6",
+                alpha=0.95 if highlight_oos else 0.32,
+                linewidth=1.75 if highlight_oos else 0.75,
+                zorder=4,
+                label=tr("legend_fail", lang) if idx_f == 0 else "_nolegend_",
+            )
+        _apply_smart_xticks(ax, columns, specs)
+        ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color="#334155")
+        ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color="#334155")
+
+    elif chart_type == "Box Plot by Vendor":
+        distributions = [values[col].dropna().to_numpy(dtype=float) for col in columns]
+        nonempty = [idx for idx, arr in enumerate(distributions) if len(arr)]
+        if nonempty:
+            _boxplot_with_compatible_labels(
+                ax,
+                [distributions[idx] for idx in nonempty],
+                nonempty,
+                [columns[idx] for idx in nonempty],
+                showfliers=True,
+                patch_artist=True,
+                boxprops={"facecolor": "#dbeafe", "edgecolor": "#2563eb", "linewidth": 1.0},
+                medianprops={"color": "#1d4ed8", "linewidth": 1.4},
+                flierprops={"marker": "o", "markersize": 3, "markerfacecolor": "#ef4444", "markeredgecolor": "none", "alpha": 0.7},
+            )
+        _apply_smart_xticks(ax, columns, specs)
+        ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color="#334155")
+        ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color="#334155")
+
+    elif chart_type in ("Vendor Comparison Chart", "Average Trend Chart"):
+        palette = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4f46e5", "#65a30d"]
+        if chart_type == "Vendor Comparison Chart" and labels is not None:
+            names = [n for n in labels.unique() if n != "(blank)"]
+            for idx, name in enumerate(names):
+                ax.plot(
+                    x, values.loc[labels.eq(name)].mean(axis=0),
+                    marker="o", markersize=4, linewidth=1.8,
+                    color=palette[idx % len(palette)], label=str(name), zorder=3,
+                )
+        else:
+            ax.plot(x, values.mean(axis=0), marker="o", markersize=4.5, linewidth=2.0, color="#2563eb", label="Mean", zorder=3)
+        _apply_smart_xticks(ax, columns, specs)
+        ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color="#334155")
+        ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color="#334155")
+
+    elif chart_type == "Histogram":
+        flat = values.to_numpy().ravel()
+        flat = flat[np.isfinite(flat)]
+        if len(flat):
+            ax.hist(flat, bins="fd", color="#3b82f6", edgecolor="#ffffff", alpha=0.85, linewidth=0.5)
+        for sp in specs[:1]:
+            if sp.get("USL") is not None:
+                ax.axvline(sp["USL"], color="#dc2626", linestyle="--", linewidth=1.6, label=f"USL {sp['USL']:g}")
+            if sp.get("LSL") is not None:
+                ax.axvline(sp["LSL"], color="#dc2626", linestyle="--", linewidth=1.6, label=f"LSL {sp['LSL']:g}")
+            if sp.get("Target") is not None:
+                ax.axvline(sp["Target"], color="#16a34a", linestyle="-.", linewidth=1.4, label=f"{sp['Target']:g}")
+        ax.set_xlabel(tr("axis_meas_value", lang), fontsize=9.5, color="#334155")
+        ax.set_ylabel(tr("axis_frequency", lang), fontsize=9.5, color="#334155")
+
+    elif chart_type == "Scatter Plot":
+        if len(columns) < 2:
+            raise ValueError("Select at least two measurements for scatter plot.")
+        colors = np.where(failed & highlight_oos, "#dc2626", "#3b82f6")
+        ax.scatter(values.iloc[:, 0], values.iloc[:, 1], c=colors, alpha=0.68, s=26, edgecolors="white", linewidths=0.3)
+        ax.set_xlabel(columns[0], fontsize=9.5, color="#334155")
+        ax.set_ylabel(columns[1], fontsize=9.5, color="#334155")
+
+    elif chart_type == "Control/SPC Chart":
+        series = values.iloc[:, 0].to_numpy(dtype=float)
+        mean = float(np.nanmean(series)) if np.isfinite(series).any() else np.nan
+        sd = float(np.nanstd(series, ddof=1)) if np.isfinite(series).sum() > 1 else np.nan
+        ax.plot(np.arange(len(series)), series, color="#2563eb", linewidth=1.0, alpha=0.9)
+        if np.isfinite(mean):
+            ax.axhline(mean, color="#16a34a", linewidth=1.4, label=f"CL ({mean:.4g})")
+        if np.isfinite(sd):
+            ax.axhline(mean + 3 * sd, color="#dc2626", linestyle="--", linewidth=1.3, label=f"UCL ({mean + 3 * sd:.4g})")
+            ax.axhline(mean - 3 * sd, color="#dc2626", linestyle="--", linewidth=1.3, label=f"LCL ({mean - 3 * sd:.4g})")
+        ax.set_xlabel(id_column or tr("axis_unit_row", lang), fontsize=9.5, color="#334155")
+        ax.set_ylabel(columns[0], fontsize=9.5, color="#334155")
+    else:
+        raise ValueError(f"Unsupported chart type: {chart_type}")
+
+    if chart_type not in ("Control/SPC Chart", "Histogram", "Scatter Plot"):
+        _draw_specs(ax, columns, specs, panel_cols=1, panel_rows=1)
+
+    handles, leg_labels = ax.get_legend_handles_labels()
+    if handles:
+        ax.legend(
+            handles, leg_labels, loc="upper right", frameon=True,
+            facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=8.5,
+        )
+
+    vendor_title = group_column or tr("all_units", lang)
+    ax.set_title(
+        f"{tr(f'chart_{chart_type}', lang)} — {vendor_title}",
+        fontsize=12, fontweight="bold", color="#0f172a", pad=12,
+    )
+    ax.grid(True, alpha=0.28, linewidth=0.6)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.tight_layout()
+    return fig
+
+
+def _round_frame(frame):
+    if frame is None or not isinstance(frame, pd.DataFrame):
+        return frame
+    result = frame.copy()
+    for col in result.select_dtypes(include="number").columns:
+        result[col] = result[col].round(4)
+    return result
+
+
+def export_engineering_charts(
+    output_path,
+    figures,
+    stats,
+    overall,
+    vendors,
+    spec_analysis,
+    spc_metrics=None,
+    mapped_data=None,
+    failures=None,
+    include_charts=True,
+    include_summary=True,
+    include_stats=True,
+    include_failures=True,
+    include_data=True,
+):
+    path = Path(output_path).with_suffix(".xlsx")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook = load_workbook(path) if path.exists() else Workbook()
+    if workbook.sheetnames == ["Sheet"] and workbook["Sheet"]["A1"].value is None:
+        workbook.remove(workbook.active)
+
+    def add_table(name, frame):
+        if name in workbook.sheetnames:
+            del workbook[name]
+        sheet = workbook.create_sheet(name)
+        if frame is None or frame.empty:
+            return
+        rounded = _round_frame(frame)
+        for j, column in enumerate(rounded.columns, 1):
+            sheet.cell(1, j, str(column))
+        for i, row in enumerate(rounded.itertuples(index=False, name=None), 2):
+            for j, value in enumerate(row, 1):
+                if isinstance(value, np.generic):
+                    value = value.item()
+                sheet.cell(i, j, None if pd.isna(value) else value)
+
+    if include_charts:
+        if "Charts" in workbook.sheetnames:
+            del workbook["Charts"]
+        sheet = workbook.create_sheet("Charts")
+        items = list(figures.items()) if isinstance(figures, dict) else [("Chart", figures)]
+        row_cursor = 1
+        for name, figure in items:
+            sheet.cell(row_cursor, 1, str(name))
+            buffer = BytesIO()
+            figure.savefig(buffer, format="png", dpi=200, bbox_inches="tight", facecolor="#ffffff")
+            buffer.seek(0)
+            with PILImage.open(buffer) as pil_img:
+                img_w, img_h = pil_img.size
+            buffer.seek(0)
+            image = XLImage(buffer)
+            target_w = 960
+            target_h = max(320, int(target_w * (img_h / max(1, img_w))))
+            image.width = target_w
+            image.height = target_h
+            image.anchor = f"A{row_cursor + 1}"
+            sheet.add_image(image)
+            row_cursor += max(26, int(target_h / 19) + 4)
+
+    if include_stats:
+        add_table("EngineeringStats", stats)
+    if include_summary:
+        add_table("VendorCommonality", vendors)
+    if include_failures:
+        add_table("FailSNList", failures)
+    add_table("SpecAnalysis", spec_analysis)
+    if spc_metrics is not None:
+        add_table("SPCMetrics", spc_metrics)
+    if include_data and mapped_data is not None:
+        add_table("MappedUnits", mapped_data)
+    workbook.save(path)
+    return path
+
+
+def export_pdf_report(
+    output_path,
+    figures,
+    summary,
+    overall,
+    title=f"{APP_DISPLAY_TITLE} Report",
+    stats=None,
+    failures=None,
+    include_charts=True,
+    include_summary=True,
+    include_stats=True,
+    include_failures=True,
+):
+    configure_matplotlib_fonts()
+    path = Path(output_path).with_suffix(".pdf")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    chart_items = list(figures.items()) if isinstance(figures, dict) else [("Chart", figures)]
+    with PdfPages(path) as pdf:
+        if include_charts:
+            for _chart_name, figure in chart_items:
+                # Never mutate the in-app figure title permanently
+                pdf.savefig(figure, dpi=220, bbox_inches="tight", facecolor="#ffffff")
+        if include_summary or include_stats or (include_failures and failures is not None and not failures.empty):
+            figure, ax = plt.subplots(figsize=(11.7, 8.3))
+            ax.axis("off")
+            ax.set_title(title, fontsize=15, fontweight="bold", color="#0f172a")
+            y = 0.94
+            if include_stats and overall:
+                ax.text(0.02, y, "Engineering Statistics", fontweight="bold", transform=ax.transAxes)
+                y -= 0.03
+                table = pd.DataFrame([
+                    {"Metric": k, "Value": f"{v:.4g}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else ("" if pd.isna(v) else str(v))}
+                    for k, v in overall.items()
+                ])
+                ax.table(
+                    cellText=table.fillna("").astype(str).values,
+                    colLabels=table.columns,
+                    loc="upper left",
+                    bbox=[0.02, y - 0.25, 0.46, 0.24],
+                )
+                y -= 0.29
+            if include_summary and summary is not None and not summary.empty:
+                ax.text(0.02, y, "Vendor Pass / Fail Commonality", fontweight="bold", transform=ax.transAxes)
+                y -= 0.03
+                shown = _round_frame(summary).head(22).fillna("").astype(str)
+                ax.table(
+                    cellText=shown.values,
+                    colLabels=shown.columns,
+                    loc="upper left",
+                    bbox=[0.02, y - 0.35, 0.96, 0.34],
+                )
+                y -= 0.39
+            if include_failures and failures is not None and not failures.empty:
+                ax.text(0.02, y, "Fail SN List", fontweight="bold", transform=ax.transAxes)
+                y -= 0.03
+                shown = _round_frame(failures).head(15).fillna("").astype(str)
+                ax.table(
+                    cellText=shown.values,
+                    colLabels=shown.columns,
+                    loc="upper left",
+                    bbox=[0.02, max(0.02, y - 0.30), 0.96, 0.29],
+                )
+            pdf.savefig(figure, dpi=200, bbox_inches="tight", facecolor="#ffffff")
+            plt.close(figure)
+    return path

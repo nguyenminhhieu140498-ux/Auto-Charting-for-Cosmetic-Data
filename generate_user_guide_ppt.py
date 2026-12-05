@@ -1,4 +1,4 @@
-"""Generate the Excel Yield Analyzer V1.8 PowerPoint user guide."""
+"""Generate the versioned Auto Charting for Cosmetic Data PowerPoint user guide."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,34 +8,46 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN
 from pptx.util import Inches, Pt
 
-OUTPUT_NAME = "Excel_Yield_Analyzer_V1.8_User_Guide.pptx"
+from version import APP_AUTHOR, APP_DISPLAY_TITLE, APP_NAME, APP_SLUG, APP_VERSION_TAG
+
+OUTPUT_NAME = f"{APP_SLUG.replace('-', '_')}_{APP_VERSION_TAG}_User_Guide.pptx"
 
 
 def add_title(slide, title: str) -> None:
-    box = slide.shapes.add_textbox(Inches(.55), Inches(.25), Inches(12.2), Inches(.55))
+    box = slide.shapes.add_textbox(Inches(0.55), Inches(0.25), Inches(12.2), Inches(0.55))
     paragraph = box.text_frame.paragraphs[0]
     paragraph.text = title
     paragraph.font.size = Pt(24)
     paragraph.font.bold = True
-    paragraph.font.color.rgb = RGBColor(31, 78, 121)
+    paragraph.font.color.rgb = RGBColor(29, 78, 216)
 
 
 def add_bullets(slide, bullets: list[str]) -> None:
-    box = slide.shapes.add_textbox(Inches(.75), Inches(1.15), Inches(11.7), Inches(5.7))
+    box = slide.shapes.add_textbox(Inches(0.75), Inches(1.15), Inches(11.7), Inches(5.7))
     text_frame = box.text_frame
+    text_frame.word_wrap = True
     text_frame.clear()
     for index, text in enumerate(bullets):
         paragraph = text_frame.paragraphs[0] if index == 0 else text_frame.add_paragraph()
-        paragraph.text = text
+        paragraph.text = f"•  {text}"
         paragraph.level = 0
-        paragraph.font.size = Pt(20)
+        paragraph.font.size = Pt(19)
         paragraph.space_after = Pt(10)
+
+
+def add_footer(slide, page_num: int) -> None:
+    box = slide.shapes.add_textbox(Inches(0.55), Inches(7.05), Inches(12.2), Inches(0.3))
+    p = box.text_frame.paragraphs[0]
+    p.text = f"{APP_DISPLAY_TITLE} · {APP_AUTHOR}   |   {page_num}"
+    p.font.size = Pt(10)
+    p.font.color.rgb = RGBColor(100, 116, 139)
 
 
 def add_section(prs: Presentation, title: str, bullets: list[str]) -> None:
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     add_title(slide, title)
     add_bullets(slide, bullets)
+    add_footer(slide, len(prs.slides))
 
 
 def main() -> int:
@@ -44,99 +56,58 @@ def main() -> int:
     prs.slide_height = Inches(7.5)
 
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    title = slide.shapes.add_textbox(Inches(.8), Inches(2.1), Inches(11.7), Inches(1.2))
-    title.text_frame.text = "Excel Yield Analyzer"
+    title = slide.shapes.add_textbox(Inches(0.8), Inches(2.0), Inches(11.7), Inches(1.2))
+    title.text_frame.text = APP_NAME
     title.text_frame.paragraphs[0].font.size = Pt(34)
     title.text_frame.paragraphs[0].font.bold = True
-    title.text_frame.paragraphs[0].font.color.rgb = RGBColor(31, 78, 121)
+    title.text_frame.paragraphs[0].font.color.rgb = RGBColor(29, 78, 216)
     title.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
 
-    subtitle = slide.shapes.add_textbox(Inches(.8), Inches(3.35), Inches(11.7), Inches(.8))
-    subtitle.text_frame.text = "V1.8 Debug — User Guide"
-    subtitle.text_frame.paragraphs[0].font.size = Pt(24)
+    subtitle = slide.shapes.add_textbox(Inches(0.8), Inches(3.25), Inches(11.7), Inches(0.9))
+    subtitle.text_frame.text = f"{APP_VERSION_TAG} — User Guide (EN / 中文 / Tiếng Việt)"
+    subtitle.text_frame.paragraphs[0].font.size = Pt(22)
     subtitle.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
+    add_footer(slide, 1)
 
-    add_section(prs, "Opening the application", [
-        "Run from source with Python 3.15, or open the macOS .app bundle.",
-        "The analyzer loads an empty workspace on startup.",
-        "Use Open measurements for a measurement workbook.",
-        "Use Open unit mapping for an optional mapping workbook.",
+    add_section(prs, "1. Launching & Language Selection", [
+        f"Install and open {APP_DISPLAY_TITLE} on macOS (.dmg) or Windows (Setup.exe), or run `python auto_charting_app.py`.",
+        "Switch between English, 中文 (简体), and Tiếng Việt anytime from the top-right Language selector.",
+        "Language changes immediately update all menus, labels, tables, and chart titles/axes.",
     ])
 
-    add_section(prs, "Import measurement data", [
-        "Fleet Data - PE Format: uses the existing PE parser and column recognition.",
-        "Fleet Data - Insight Raw: select the worksheet and enter the Excel row containing headers.",
-        "Example header rows: 2, 5, 8, or 12.",
-        "For multiple sheets, choose whether to open each sheet in a separate window.",
+    add_section(prs, "2. Importing Measurement Data", [
+        "Click Open Measurements… and choose an Excel workbook (.xlsx / .xlsm).",
+        "Fleet Data - PE Format: automatically detects PE headers and skips embedded USL/LSL limit rows while saving them for optional Auto-Fill.",
+        "Fleet Data - Insight Raw: displays a live row preview and auto-detects the header row (e.g., Row 2); cleans metadata rows using Column C.",
+        "Multiple selected worksheets can be opened in independent windows.",
     ])
 
-    add_section(prs, "Insight Raw cleaning", [
-        "The selected header row becomes dataframe column names.",
-        "Data starts on the row immediately after the selected header.",
-        "Rows with blank, empty, whitespace-only, or NaN column C are removed.",
-        "The cleaned dataframe is reset before existing column recognition is applied.",
-        "Only required measurement columns are converted with pd.to_numeric(errors='coerce').",
+    add_section(prs, "3. Unit Mapping & Grouping Filters", [
+        "Click Open Unit Mapping… to load vendor/component metadata.",
+        "The app automatically detects the highest-overlap serial key column (e.g., PAL_SN111).",
+        "Enable Fuzzy SN matching only when serial numbers contain minor typos.",
+        "Select Vendor and Breakdown fields; use All / None quick links to filter panels.",
     ])
 
-    add_section(prs, "Configure the analysis", [
-        "Choose the Unit/serial key column.",
-        "Choose Vendor and Breakdown fields.",
-        "Select Vendor values and Breakdown values.",
-        "Select one or more numeric measurement columns.",
-        "Choose the chart types to build.",
-    ])
-
-    add_section(prs, "Specification setup", [
+    add_section(prs, "4. Single Spec & Multi-Spec Setup", [
+        "Search and select measurement columns (selections persist across search filters).",
         "Single Spec: enter USL, Target/Nominal, and LSL.",
-        "Multi Spec: add rows containing Start Point, End Point, USL, Target, and LSL.",
-        "Spec ranges must be valid for the selected measurement-axis columns.",
-        "The green Target/Nominal line displays only the numeric value beside the line.",
+        "Multi Spec: add rows manually, import/export CSV (in any row order), or click Auto-Fill from Sheet Limits.",
+        "Multi-Spec charts display stepped lines, aligned tolerance bands, and collision-free value pills.",
     ])
 
-    add_section(prs, "Pass/Fail chart behavior", [
-        "Pass Units form the stable baseline population.",
-        "Default state: show all Pass Units and no Fail Units.",
-        "Select one Fail SN: keep all Pass Units and show only that Fail SN.",
-        "Select multiple Fail SNs: keep all Pass Units and show only selected Fail SNs.",
-        "Clear the selection: return to Pass Units only.",
+    add_section(prs, "5. Smooth Preview, Fit Frame & Fail SN Drill-Down", [
+        "Use Fit Frame (default) to automatically scale charts cleanly to the window size.",
+        "Zoom smoothly toward the cursor with mouse wheel, trackpad pinch, or + / − buttons; drag to pan.",
+        "Pass units form a stable baseline; click one or more rows in Fail SN List to overlay only those failing SNs.",
+        "Vendor Pass/Fail Commonality reflects both Single Spec and Multi Spec accurately.",
     ])
 
-    add_section(prs, "Fail SN List", [
-        "Enable Show Fail / out-of-spec units.",
-        "Rows are generated by the existing Fail SN / fail-position calculation.",
-        "Use row selection in the Fail SN table to update the chart.",
-        "Single and multi-row selection are both supported.",
-        "The Pass Unit population never disappears during Fail SN selection.",
-    ])
-
-    add_section(prs, "Vendor Pass/Fail Commonality", [
-        "The summary table remains visible and functional.",
-        "It shows Pass N, Fail N, percentages, and total unit counts.",
-        "Example: 159 Pass Units and 1 Fail Unit.",
-        "A selected Fail chart should contain 159 Pass Units plus 1 selected Fail Unit.",
-    ])
-
-    add_section(prs, "Chart and report actions", [
-        "Build chart creates one page per selected chart type.",
-        "Use navigation arrows to move between chart pages.",
-        "Save PNG exports the current chart.",
-        "Save PDF exports the selected report contents.",
-        "Export Excel creates chart, statistics, summary, Fail SN, spec, and data sheets.",
-    ])
-
-    add_section(prs, "Build the macOS .app", [
-        "Install dependencies and ensure Python 3.15 is available.",
-        "Run: python3.15 build_macos_app.py",
-        "Open: open \"dist/Excel Yield Analyzer V1.8.app\"",
-        "The generated bundle is under dist/Excel Yield Analyzer V1.8.app.",
-    ])
-
-    add_section(prs, "Validation checklist", [
-        "Confirm the Vendor table reports Pass N and Fail N correctly.",
-        "Confirm default chart has Pass Units and no Fail Units.",
-        "Confirm selected Fail SNs add only selected failures to the Pass baseline.",
-        "Confirm clearing the selection returns to Pass Units only.",
-        "Run python -m pytest -v before release.",
+    add_section(prs, "6. Exporting Reports & Building Installers", [
+        "Save PNG exports crisp 240-DPI chart images; Save PDF and Export Excel include selected tables and charts.",
+        f"macOS installer: run `python build_macos_installer.py` → `dist/{APP_SLUG}-{APP_VERSION_TAG}-macOS.dmg`.",
+        f"Windows installer: run `build_windows.bat` → `dist/{APP_SLUG}-{APP_VERSION_TAG}-Windows-Setup.exe` & Portable `.zip`.",
+        "GitHub Actions automatically builds both installers whenever a `v*` version tag is pushed.",
     ])
 
     output = Path(__file__).resolve().parent / OUTPUT_NAME

@@ -1,7 +1,24 @@
+"""Verify Python syntax across all application and build modules."""
 from __future__ import annotations
 
 import py_compile
 
-for name in ("engineering_charts.py", "engineering_chart_analyzer.py"):
+MODULES = (
+    "version.py",
+    "i18n.py",
+    "app_icon.py",
+    "deduplication_fix.py",
+    "insight_raw_reader.py",
+    "cosmetic_charts.py",
+    "chart_viewer.py",
+    "auto_charting_app.py",
+    "engineering_charts.py",
+    "engineering_chart_analyzer.py",
+    "build_macos_installer.py",
+    "build_windows_installer.py",
+    "generate_user_guide_ppt.py",
+)
+
+for name in MODULES:
     py_compile.compile(name, doraise=True)
-print("Python syntax OK")
+print(f"Python syntax OK ({len(MODULES)} modules)")
