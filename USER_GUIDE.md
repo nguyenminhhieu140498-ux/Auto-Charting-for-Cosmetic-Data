@@ -10,4 +10,4 @@ Generate the versioned PowerPoint guide with:
 python generate_user_guide_ppt.py
 ```
 
-This creates `Auto_Charting_for_Cosmetic_Data_v2.0.0_User_Guide.pptx` (automatically reflecting `APP_VERSION` from `version.py`).
+This creates `Auto_Charting_for_Cosmetic_Data_v2.0.1_User_Guide.pptx` (automatically reflecting `APP_VERSION` from `version.py`).

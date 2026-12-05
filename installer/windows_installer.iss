@@ -1,9 +1,9 @@
-; Inno Setup script for Auto Charting for Cosmetic Data v2.0.0
+; Inno Setup script for Auto Charting for Cosmetic Data v2.0.1
 #define MyAppName "Auto Charting for Cosmetic Data"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Hiro Nguyen"
 #define MyAppExeName "Auto Charting for Cosmetic Data.exe"
-#define MyDistFolder "..\dist\Auto Charting for Cosmetic Data v2.0.0"
+#define MyDistFolder "..\dist\Auto Charting for Cosmetic Data v2.0.1"
 
 [Setup]
 AppId={{A7C93F8E-4B1D-4D9A-9E21-8F5D2A9C01B4}}
@@ -15,7 +15,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=Auto-Charting-for-Cosmetic-Data-v2.0.0-Windows-Setup
+OutputBaseFilename=Auto-Charting-for-Cosmetic-Data-v2.0.1-Windows-Setup
 SetupIconFile=..\assets\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64

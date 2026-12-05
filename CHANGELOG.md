@@ -3,6 +3,10 @@
 All notable changes to **Auto Charting for Cosmetic Data** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.0.1 — 2026-12-05
+### Installer Script Fix
+- Fixed `build_macos.sh` and `build_windows.bat` to resolve and `cd` into their own script directory automatically, allowing execution from any working directory (e.g. dragging `build_macos.sh` into Terminal from `~`).
+
 ## v2.0.0 — 2026-12-05
 ### Rebranding & Architecture
 - Renamed application, repository, entrypoints, guides, and installers to **Auto Charting for Cosmetic Data** (`v2.0.0`).

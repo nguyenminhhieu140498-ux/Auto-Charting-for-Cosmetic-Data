@@ -1,6 +1,11 @@
 @echo off
 setlocal
+REM Always run relative to the repository folder containing this script
+cd /d "%~dp0"
+
 echo === Building Auto Charting for Cosmetic Data (Windows Installer) ===
+echo Working directory: %CD%
+
 if not exist .venv (
     python -m venv .venv
 )

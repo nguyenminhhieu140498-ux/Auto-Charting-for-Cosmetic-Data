@@ -1,4 +1,4 @@
-# Auto Charting for Cosmetic Data (v2.0.0)
+# Auto Charting for Cosmetic Data (v2.0.1)
 
 **Auto Charting for Cosmetic Data** is a cross-platform desktop application (macOS & Windows) for cosmetic measurement analysis, unit-to-vendor mapping, Single/Multi-Spec charting, Vendor Pass/Fail commonality summaries, Fail SN drill-down, and Excel/PDF reporting.
 
@@ -37,8 +37,8 @@ python build_macos_installer.py
 ```
 
 Outputs in `dist/`:
-- `dist/Auto Charting for Cosmetic Data v2.0.0.app`
-- `dist/Auto-Charting-for-Cosmetic-Data-v2.0.0-macOS.dmg`
+- `dist/Auto Charting for Cosmetic Data v2.0.1.app`
+- `dist/Auto-Charting-for-Cosmetic-Data-v2.0.1-macOS.dmg`
 
 ### Windows (`Setup.exe` + Portable `.zip`)
 
@@ -49,12 +49,12 @@ build_windows.bat
 ```
 
 Outputs in `dist/`:
-- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.0-Windows-Setup.exe`
-- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.0-Windows-Portable.zip`
+- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.1-Windows-Setup.exe`
+- `dist\Auto-Charting-for-Cosmetic-Data-v2.0.1-Windows-Portable.zip`
 
 ### Automated Release Builds (GitHub Actions)
 
-Tagging and pushing a version (`git tag v2.0.0 && git push origin v2.0.0`) automatically runs tests and builds both the macOS `.dmg` and Windows `Setup.exe` + Portable `.zip` via `.github/workflows/build-installers.yml`.
+Tagging and pushing a version (`git tag v2.0.1 && git push origin v2.0.1`) automatically runs tests and builds both the macOS `.dmg` and Windows `Setup.exe` + Portable `.zip` via `.github/workflows/build-installers.yml`.
 
 ## Generate PowerPoint User Guide
 
@@ -62,7 +62,7 @@ Tagging and pushing a version (`git tag v2.0.0 && git push origin v2.0.0`) autom
 python generate_user_guide_ppt.py
 ```
 
-Creates `Auto_Charting_for_Cosmetic_Data_v2.0.0_User_Guide.pptx`.
+Creates `Auto_Charting_for_Cosmetic_Data_v2.0.1_User_Guide.pptx`.
 
 ## Version Management
 
