@@ -11,6 +11,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 from auto_charting_app import AutoChartingWindow
+from topsub_comparison_window import TopSubComparisonWindow
+from ui_shared import filter_vendor_breakdown_fields
 from version import APP_DISPLAY_TITLE
 
 
@@ -122,3 +124,35 @@ def test_build_multispec_fit_mode_zoom_and_fail_overlay(qapp):
     assert not win.chart_view.has_chart
     assert win.data is None
     win.close()
+
+
+def test_vendor_only_mapping_filter_vs_all_bm_fields_and_search(qapp):
+    all_cols = ["SN", "Config", "Top Case VEndor", "BasePlate CustPN", "Color", "Keyboard"]
+    map_added = {"Top Case VEndor", "BasePlate CustPN"}
+    bm_added = {"Color", "Keyboard"}
+
+    eligible = filter_vendor_breakdown_fields(all_cols, map_added, bm_added, "")
+    assert "Top Case VEndor" in eligible
+    assert "BasePlate CustPN" not in eligible  # Mapping non-vendor filtered out!
+    assert "Color" in eligible and "Keyboard" in eligible  # All BM fields kept!
+
+    searched = filter_vendor_breakdown_fields(all_cols, map_added, bm_added, "key")
+    assert searched == ["Keyboard"]
+
+
+def test_autofill_only_selected_and_topsub_window(qapp):
+    win = AutoChartingWindow(language="en")
+    limits = {"11AA": {"USL": 0.09, "LSL": -0.11}, "11AB": {"USL": 0.09, "LSL": -0.11}, "11AD": {"USL": 0.18, "LSL": -0.20}}
+    win._set_measurements(Path("sample.xlsx"), _sample_frame(), "DH2TC", limits=limits, skipped_limit_rows=2)
+    win.multi_mode.setChecked(True)
+    # Select only 11AA
+    win._selected_column_set = {"11AA"}
+    win._populate_columns()
+    win.auto_fill_sheet_specs()
+    rows = win._spec_rows()
+    assert rows == [{"Start Point": "11AA", "End Point": "11AA", "USL": "0.09", "Target": "", "LSL": "-0.11"}]
+    win.close()
+
+    ts_win = TopSubComparisonWindow(language="vi")
+    assert ts_win.chk_boxplot.isChecked() and ts_win.chk_fail_lines.isChecked()
+    ts_win.close()

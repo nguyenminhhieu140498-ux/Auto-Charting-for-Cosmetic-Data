@@ -154,5 +154,81 @@ def test_all_chart_types_and_exports(tmp_path):
 
     xlsx = cc.export_engineering_charts(tmp_path / "report.xlsx", figures, stats, overall, summary, pd.DataFrame(specs), mapped_data=data, failures=fails)
     pdf = cc.export_pdf_report(tmp_path / "report.pdf", {"Multi-Line": figures["Multi-Line Trend Chart"]}, summary, overall, stats=stats, failures=fails)
+    pptx = cc.export_pptx_report(tmp_path / "report.pptx", {"Multi-Line": figures["Multi-Line Trend Chart"]}, summary, overall, stats=stats, failures=fails)
     assert xlsx.exists() and xlsx.stat().st_size > 1000
     assert pdf.exists() and pdf.stat().st_size > 1000
+    assert pptx.exists() and pptx.stat().st_size > 1000
+
+
+def test_build_matrix_transpose_and_bridge(monkeypatch):
+    raw_bm = pd.DataFrame([
+        ["Project: PJQA", None, None, None],
+        [None, "Configs", "CFG-A", "CFG-B"],
+        [None, "Color", "S", "B"],
+        [None, "Keyboard", "ISO", "ANSI"],
+        [None, "Trackpad", "LYT", "BYD"],
+    ], dtype=object)
+    monkeypatch.setattr(pd, "read_excel", lambda *args, **kwargs: raw_bm.copy())
+    bm = cc.read_build_matrix_sheet("bm.xlsx", "FATP")
+    assert list(bm.columns) == ["Configs", "Color", "Keyboard", "Trackpad"]
+    assert bm["Configs"].tolist() == ["CFG-A", "CFG-B"]
+
+    data = pd.DataFrame({"SN": ["U1", "U2"], "Configs": ["CFG-A", "CFG-B"], "M1": [0.1, 0.2]})
+    merged, info = cc.map_build_matrix(data, bm, data_config_col="Configs")
+    assert info["matched_rows"] == 2
+    assert merged["Color"].tolist() == ["S", "B"]
+    assert merged["Trackpad"].tolist() == ["LYT", "BYD"]
+
+
+def test_topsub_to_fatp_bridging_pairing_and_charts():
+    topsub = pd.DataFrame({
+        "SerialNumber": ["DWNHVK0000R", "DWNHVK0000F"],
+        "OFFSET_F1_31AA": [-0.02, -0.05],
+        "31AA_TC_Raw": [9.9, 9.9],
+        "OFFSET_F1_31AB": [-0.03, -0.08],
+    })
+    mapping = pd.DataFrame({
+        "PAL_SN111": ["U001", "U002"],
+        "Top Case COMPSN": ["DWNHVK0000R+4", "DWNHVK0000F+4"],
+        "Top Case VEndor": ["EVW", "FX"],
+        "Configs": ["CFG-A", "CFG-B"],
+    })
+    fatp = pd.DataFrame({
+        "SN": ["U001", "U002"],
+        "31AA": [-0.04, -0.35],
+        "31AB": [-0.05, -0.25],
+    })
+    tc_col = cc.detect_topcase_sn_column(mapping, topsub, "SerialNumber")
+    assert tc_col == "Top Case COMPSN"
+
+    paired_cols = cc.pair_measurement_columns(["OFFSET_F1_31AA", "31AA_TC_Raw", "OFFSET_F1_31AB"], ["31AA", "31AB"])
+    assert paired_cols == [("31AA", "OFFSET_F1_31AA", "31AA"), ("31AB", "OFFSET_F1_31AB", "31AB")]
+
+    res = cc.bridge_topsub_and_fatp(
+        topsub, fatp, mapping,
+        topsub_sn_col="SerialNumber", map_tc_col=tc_col, map_unit_col="PAL_SN111", fatp_sn_col="SN",
+    )
+    assert res["summary"]["paired_units"] == 2
+
+    box_fig = cc.render_topsub_fatp_boxplot(
+        res["topsub_paired"], res["fatp_paired"], paired_cols,
+        usl=0.08, target=-0.09, lsl=-0.32, stretch_x=1.4, stretch_y=1.2,
+    )
+    assert box_fig.axes and box_fig.get_size_inches()[0] > 14.0
+
+    line_fig = cc.render_topsub_fatp_fail_lines(
+        res["topsub_paired"], res["fatp_paired"], paired_cols, ["U002"],
+        usl=0.08, target=-0.09, lsl=-0.32,
+    )
+    assert line_fig.axes and len(line_fig.axes[0].lines) >= 2
+
+
+def test_strict_autofill_only_selected_columns():
+    limits = {
+        "11AA": {"USL": 0.09, "LSL": -0.11},
+        "11AB": {"USL": 0.09, "LSL": -0.11},
+        "11AC": {"USL": 0.09, "LSL": -0.11},
+        "11AD": {"USL": 0.18, "LSL": -0.20},
+    }
+    rows = cc.build_spec_rows_from_sheet_limits(["11AA", "11AB"], limits)
+    assert rows == [{"Start Point": "11AA", "End Point": "11AB", "USL": "0.09", "Target": "", "LSL": "-0.11"}]

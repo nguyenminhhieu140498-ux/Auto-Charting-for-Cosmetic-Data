@@ -11,6 +11,8 @@ MODULES = (
     "insight_raw_reader.py",
     "cosmetic_charts.py",
     "chart_viewer.py",
+    "ui_shared.py",
+    "topsub_comparison_window.py",
     "auto_charting_app.py",
     "engineering_charts.py",
     "engineering_chart_analyzer.py",

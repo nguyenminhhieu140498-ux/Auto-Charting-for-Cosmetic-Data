@@ -36,6 +36,31 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "打开映射表…",
         "vi": "Mở file Mapping…",
     },
+    "open_build_matrix": {
+        "en": "Open Build Matrix…",
+        "zh": "打开 Build Matrix…",
+        "vi": "Mở Build Matrix…",
+    },
+    "bm_optional": {
+        "en": "Build Matrix: optional",
+        "zh": "Build Matrix：可选",
+        "vi": "Build Matrix: tùy chọn",
+    },
+    "mode_label": {
+        "en": "Mode",
+        "zh": "模式",
+        "vi": "Chế độ",
+    },
+    "mode_vendor_map": {
+        "en": "Map by Vendors",
+        "zh": "按供应商分析",
+        "vi": "Map out by Vendors",
+    },
+    "mode_topsub_fatp": {
+        "en": "Top Sub vs FATP",
+        "zh": "Top Sub vs FATP 对比",
+        "vi": "So sánh Top Sub vs FATP",
+    },
     "meas_not_loaded": {
         "en": "Measurement workbook: not loaded",
         "zh": "量测工作簿：未加载",
@@ -125,6 +150,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "供应商字段 (列 / X)",
         "vi": "Trường Vendor (cột / X)",
     },
+    "search_vendor_field": {
+        "en": "Search vendor field…",
+        "zh": "搜索供应商字段…",
+        "vi": "Tìm trường Vendor…",
+    },
     "vendor_values": {
         "en": "Vendor values",
         "zh": "供应商筛选",
@@ -134,6 +164,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Breakdown field (rows / Y)",
         "zh": "细分字段 (行 / Y)",
         "vi": "Trường phân tách (hàng / Y)",
+    },
+    "search_breakdown_field": {
+        "en": "Search breakdown field…",
+        "zh": "搜索细分字段…",
+        "vi": "Tìm trường phân tách…",
     },
     "breakdown_values": {
         "en": "Breakdown values",
@@ -280,6 +315,136 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "导出 Excel…",
         "vi": "Xuất Excel…",
     },
+    "save_pptx": {
+        "en": "Save PPTX…",
+        "zh": "导出 PPTX…",
+        "vi": "Lưu PPTX…",
+    },
+    "stretch_x": {
+        "en": "X:",
+        "zh": "横拉:",
+        "vi": "Giãn X:",
+    },
+    "stretch_y": {
+        "en": "Y:",
+        "zh": "纵拉:",
+        "vi": "Giãn Y:",
+    },
+    "stretch_reset": {
+        "en": "1:1",
+        "zh": "1:1",
+        "vi": "1:1",
+    },
+    "stretch_tooltip": {
+        "en": "Stretch chart horizontally (X) or vertically (Y) to spread dense labels",
+        "zh": "自由拉伸图表横轴 (X) 或纵轴 (Y)，避免数值拥挤",
+        "vi": "Kéo giãn biểu đồ theo chiều ngang (X) hoặc dọc (Y) để nhìn rõ trục X/Y",
+    },
+    "bm_config_key": {
+        "en": "Config key (data / mapping)",
+        "zh": "Config 匹配列 (数据/映射表)",
+        "vi": "Cột Config (dữ liệu / mapping)",
+    },
+    "bm_bridge_btn": {
+        "en": "Bridge Build Matrix",
+        "zh": "桥接 Build Matrix",
+        "vi": "Ghép Build Matrix (bắc cầu)",
+    },
+    "dlg_open_bm": {
+        "en": "Open Build Matrix Workbook",
+        "zh": "打开 Build Matrix 工作簿",
+        "vi": "Mở file Build Matrix",
+    },
+    "status_bm_loaded": {
+        "en": "Build Matrix loaded & transposed ({rows} configs × {cols} fields).",
+        "zh": "Build Matrix 已加载并转置（{rows} 个 Config × {cols} 个字段）。",
+        "vi": "Đã tải & chuyển vị Build Matrix ({rows} config × {cols} trường).",
+    },
+    "status_bm_bridged": {
+        "en": "Bridged Build Matrix: matched {matched:,} / {total:,} units ({rate:.1f}%), added {cols} breakdown fields.",
+        "zh": "已桥接 Build Matrix：匹配 {matched:,} / {total:,} 台（{rate:.1f}%），新增 {cols} 个细分字段。",
+        "vi": "Đã ghép Build Matrix: khớp {matched:,} / {total:,} máy ({rate:.1f}%), thêm {cols} trường phân tách.",
+    },
+    "ts_window_title": {
+        "en": "Top Sub vs FATP Fleet Comparison",
+        "zh": "Top Sub 与 FATP Fleet 数据对比",
+        "vi": "So sánh Top Sub vs FATP Fleet",
+    },
+    "ts_open_topsub": {
+        "en": "1. Open Top Sub Data…",
+        "zh": "1. 打开 Top Sub 数据…",
+        "vi": "1. Mở dữ liệu Top Sub…",
+    },
+    "ts_open_fatp": {
+        "en": "2. Open FATP Fleet Data…",
+        "zh": "2. 打开 FATP Fleet 数据…",
+        "vi": "2. Mở dữ liệu FATP Fleet…",
+    },
+    "ts_open_mapping": {
+        "en": "3. Open Mapping List…",
+        "zh": "3. 打开 Mapping List…",
+        "vi": "3. Mở Mapping List…",
+    },
+    "ts_not_loaded": {
+        "en": "Not loaded",
+        "zh": "未加载",
+        "vi": "Chưa tải",
+    },
+    "ts_sec_bridge": {
+        "en": "Unit SN ↔ Top Case SN Mapping",
+        "zh": "机台 SN ↔ Top Case SN 桥接映射",
+        "vi": "Ghép nối Unit SN ↔ Top Case SN",
+    },
+    "ts_topsub_sn_col": {
+        "en": "Top Sub SN col (Top Case SN)",
+        "zh": "Top Sub 序列号列 (Top Case SN)",
+        "vi": "Cột SN Top Sub (Top Case SN)",
+    },
+    "ts_map_tc_col": {
+        "en": "Mapping Top Case SN col",
+        "zh": "映射表 Top Case SN 列",
+        "vi": "Cột Top Case SN (Mapping)",
+    },
+    "ts_map_unit_col": {
+        "en": "Mapping Unit SN col",
+        "zh": "映射表机台 SN 列",
+        "vi": "Cột Unit SN (Mapping)",
+    },
+    "ts_fatp_sn_col": {
+        "en": "FATP Fleet SN col",
+        "zh": "FATP Fleet 序列号列",
+        "vi": "Cột SN FATP Fleet",
+    },
+    "ts_bridge_btn": {
+        "en": "Map Top Sub ↔ FATP Units",
+        "zh": "执行 Top Sub ↔ FATP 桥接匹配",
+        "vi": "Ghép nối Top Sub ↔ FATP",
+    },
+    "ts_sec_points": {
+        "en": "Paired Measurement Points",
+        "zh": "配对量测点位 (Top Sub ↔ FATP)",
+        "vi": "Điểm đo tương ứng (Top Sub ↔ FATP)",
+    },
+    "ts_chart_boxplot": {
+        "en": "Paired Box Plot + Mean Curve (Top Sub vs FATP)",
+        "zh": "配对箱线图 + 均值连线 (Top Sub vs FATP)",
+        "vi": "Box Plot phân bố + nối đường Mean (Top Sub vs FATP)",
+    },
+    "ts_chart_fail_lines": {
+        "en": "Fail Unit Trajectory (Top Sub → FATP)",
+        "zh": "不良机台变化曲线 (Top Sub → FATP)",
+        "vi": "Đường dữ liệu máy Fail (Top Sub → FATP)",
+    },
+    "ts_status_bridged": {
+        "en": "Bridged {paired:,} paired units (Top Sub: {ts_n:,}, FATP: {fatp_n:,}) · {pts} paired measurement points.",
+        "zh": "成功桥接 {paired:,} 台配对机台（Top Sub: {ts_n:,}，FATP: {fatp_n:,}）· {pts} 个配对量测点。",
+        "vi": "Đã ghép {paired:,} máy khớp nhau (Top Sub: {ts_n:,}, FATP: {fatp_n:,}) · {pts} điểm đo tương ứng.",
+    },
+    "ts_no_fail_units": {
+        "en": "No Fail units found for current specification limits.",
+        "zh": "当前规格下未检测到不良 (Fail) 机台。",
+        "vi": "Không có máy Fail nào theo giới hạn Spec hiện tại.",
+    },
     "start_over": {
         "en": "Start Over",
         "zh": "重置全部",
@@ -408,6 +573,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "en": "Control/SPC Chart",
         "zh": "管制图 (Control/SPC)",
         "vi": "Biểu đồ kiểm soát (Control/SPC)",
+    },
+    "chart_Top Sub vs FATP Box Plot": {
+        "en": "Paired Box Plot + Mean Curve (Top Sub vs FATP)",
+        "zh": "配对箱线图 + 均值连线 (Top Sub vs FATP)",
+        "vi": "Box Plot phân bố + nối đường Mean (Top Sub vs FATP)",
+    },
+    "chart_Top Sub vs FATP Fail Lines": {
+        "en": "Fail Unit Trajectory (Top Sub → FATP)",
+        "zh": "不良机台变化曲线 (Top Sub → FATP)",
+        "vi": "Đường dữ liệu máy Fail (Top Sub → FATP)",
     },
 
     # Chart axis & title labels

@@ -7,7 +7,7 @@ import sys
 from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl
+from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -34,6 +33,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QSpinBox,
     QSplitter,
     QTableWidget,
@@ -53,12 +53,16 @@ from cosmetic_charts import (
     compute_row_fail_mask,
     deduplicate_units,
     detect_best_mapping_key,
+    detect_config_column,
     detect_group_column,
     detect_key_column,
     export_engineering_charts,
     export_pdf_report,
+    export_pptx_report,
     fail_sn_list,
+    map_build_matrix,
     numeric_columns,
+    read_build_matrix_sheet,
     read_insight_raw_sheet,
     read_measurement_sheet,
     render_boxplot_facets,
@@ -69,6 +73,15 @@ from cosmetic_charts import (
 )
 from i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
 from insight_raw_reader import preview_insight_raw_rows
+from topsub_comparison_window import TopSubComparisonWindow
+from ui_shared import (
+    APP_STYLESHEET,
+    ExportOptionsDialog,
+    InsightHeaderDialog,
+    MultiSheetDialog,
+    TableZoomFilter,
+    filter_vendor_breakdown_fields,
+)
 from version import APP_AUTHOR, APP_DISPLAY_TITLE, APP_NAME, APP_VERSION_TAG
 
 DUPLICATE_MODES = [
@@ -77,334 +90,9 @@ DUPLICATE_MODES = [
     ("Keep first", "dup_keep_first"),
 ]
 
-APP_STYLESHEET = """
-QMainWindow, QDialog {
-    background-color: #f1f5f9;
-    color: #0f172a;
-    font-family: "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei", "Arial Unicode MS", sans-serif;
-    font-size: 12px;
-}
-QFrame#topHeaderBar {
-    background-color: #ffffff;
-    border-bottom: 1px solid #e2e8f0;
-}
-QFrame#chartCard, QFrame#tableCard {
-    background-color: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-}
-QFrame#chartToolbar {
-    background-color: #f8fafc;
-    border-bottom: 1px solid #e2e8f0;
-    border-top-left-radius: 10px;
-    border-top-right-radius: 10px;
-}
-QGroupBox {
-    background-color: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 9px;
-    margin-top: 12px;
-    padding: 12px 10px 10px 10px;
-    font-weight: 700;
-    color: #1e293b;
-}
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 6px;
-    color: #1d4ed8;
-    background-color: #ffffff;
-}
-QLabel {
-    color: #334155;
-}
-QLabel#appTitleLabel {
-    font-size: 15px;
-    font-weight: 800;
-    color: #0f172a;
-}
-QLabel#versionBadge {
-    background-color: #dbeafe;
-    color: #1d4ed8;
-    border-radius: 9px;
-    padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 700;
-}
-QLabel#fileBadge {
-    background-color: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 6px;
-    padding: 4px 8px;
-    color: #475569;
-    font-size: 11.5px;
-}
-QLabel#zoomBadge {
-    background-color: #e2e8f0;
-    color: #1e293b;
-    border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 11.5px;
-    font-weight: 600;
-}
-QLabel#sectionHeader {
-    font-size: 13px;
-    font-weight: 700;
-    color: #0f172a;
-}
-QLabel#subtleHint {
-    font-size: 11px;
-    color: #64748b;
-}
-QPushButton {
-    background-color: #ffffff;
-    color: #1e293b;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 5px 11px;
-    font-weight: 600;
-}
-QPushButton:hover {
-    background-color: #f8fafc;
-    border-color: #94a3b8;
-}
-QPushButton:pressed {
-    background-color: #e2e8f0;
-}
-QPushButton:checked {
-    background-color: #dbeafe;
-    border-color: #2563eb;
-    color: #1d4ed8;
-}
-QPushButton#primaryButton {
-    background-color: #2563eb;
-    color: #ffffff;
-    border: 1px solid #1d4ed8;
-    padding: 7px 14px;
-    font-size: 13px;
-    font-weight: 700;
-}
-QPushButton#primaryButton:hover {
-    background-color: #1d4ed8;
-}
-QPushButton#primaryButton:pressed {
-    background-color: #1e40af;
-}
-QPushButton#accentSecondary {
-    background-color: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #bfdbfe;
-}
-QPushButton#accentSecondary:hover {
-    background-color: #dbeafe;
-}
-QPushButton#dangerSubtle {
-    color: #b91c1c;
-    border-color: #fecaca;
-    background-color: #fef2f2;
-}
-QPushButton#dangerSubtle:hover {
-    background-color: #fee2e2;
-}
-QPushButton#miniLinkButton {
-    background-color: transparent;
-    border: none;
-    color: #2563eb;
-    padding: 2px 5px;
-    font-size: 11px;
-    font-weight: 600;
-}
-QPushButton#miniLinkButton:hover {
-    text-decoration: underline;
-    background-color: #eff6ff;
-    border-radius: 4px;
-}
-QLineEdit, QComboBox, QSpinBox {
-    background-color: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 4px 8px;
-    color: #0f172a;
-    min-height: 22px;
-}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-    border: 1.5px solid #2563eb;
-}
-QListWidget, QTableWidget {
-    background-color: #ffffff;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    alternate-background-color: #f8fafc;
-    selection-background-color: #dbeafe;
-    selection-color: #0f172a;
-    gridline-color: #e2e8f0;
-}
-QHeaderView::section {
-    background-color: #f1f5f9;
-    color: #334155;
-    font-weight: 700;
-    padding: 5px 7px;
-    border: none;
-    border-right: 1px solid #e2e8f0;
-    border-bottom: 1px solid #cbd5e1;
-}
-QProgressBar {
-    background-color: #e2e8f0;
-    border: none;
-    border-radius: 4px;
-    text-align: center;
-    height: 14px;
-    font-size: 10px;
-    color: #1e293b;
-}
-QProgressBar::chunk {
-    background-color: #2563eb;
-    border-radius: 4px;
-}
-QSplitter::handle {
-    background-color: #e2e8f0;
-}
-QSplitter::handle:horizontal {
-    width: 4px;
-}
-QSplitter::handle:vertical {
-    height: 4px;
-}
-QScrollArea {
-    border: none;
-    background-color: transparent;
-}
-"""
-
-
-class _TableZoomFilter(QObject):
-    """Support macOS trackpad pinch and Ctrl+Wheel font zoom on summary/fail tables."""
-
-    def __init__(self, targets: dict[QObject, QTableWidget], parent=None):
-        super().__init__(parent)
-        self._targets = targets
-
-    def eventFilter(self, watched, event):
-        table = self._targets.get(watched)
-        if table is None:
-            return super().eventFilter(watched, event)
-        if event.type() == QEvent.Type.NativeGesture and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
-            val = float(event.value())
-            if val:
-                factor = max(0.5, min(2.0, 1.0 + val))
-                self._zoom_table(table, factor)
-                return True
-        if event.type() == QEvent.Type.Wheel and (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            steps = event.angleDelta().y() / 120.0
-            if steps:
-                self._zoom_table(table, 1.12 ** steps)
-                return True
-        return super().eventFilter(watched, event)
-
-    @staticmethod
-    def _zoom_table(table: QTableWidget, factor: float):
-        font = table.font()
-        size = font.pointSizeF() or 10.0
-        font.setPointSizeF(max(7.0, min(24.0, size * factor)))
-        table.setFont(font)
-        table.horizontalHeader().setFont(font)
-        table.verticalHeader().setFont(font)
-        table.resizeRowsToContents()
-
-
-class MultiSheetDialog(QDialog):
-    def __init__(self, sheets: list[str], lang: str = DEFAULT_LANGUAGE, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("dlg_select_sheets_title", lang))
-        self.resize(420, 340)
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr("dlg_select_sheets_hint", lang)))
-        self.items = QListWidget()
-        self.items.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-        self.items.addItems(sheets)
-        for i in range(self.items.count()):
-            self.items.item(i).setSelected(i == 0)
-        layout.addWidget(self.items)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def selected(self) -> list[str]:
-        return [i.text() for i in self.items.selectedItems()]
-
-
-class InsightHeaderDialog(QDialog):
-    """Friendly header-row chooser showing a live preview of the first 12 rows."""
-
-    def __init__(self, preview_rows: list[list[str]], suggested_row: int, lang: str = DEFAULT_LANGUAGE, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("dlg_insight_header_title", lang))
-        self.resize(740, 420)
-        layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(tr("dlg_insight_header_prompt", lang)))
-
-        row_bar = QHBoxLayout()
-        self.spin = QSpinBox()
-        self.spin.setRange(1, 1_000_000)
-        self.spin.setValue(max(1, int(suggested_row)))
-        row_bar.addWidget(self.spin)
-        row_bar.addStretch(1)
-        layout.addLayout(row_bar)
-
-        max_cols = max((len(r) for r in preview_rows), default=0)
-        self.preview = QTableWidget(len(preview_rows), max_cols)
-        self.preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.preview.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.preview.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.preview.setVerticalHeaderLabels([f"Row {i + 1}" for i in range(len(preview_rows))])
-        self.preview.setHorizontalHeaderLabels([f"Col {chr(65 + c)}" for c in range(max_cols)])
-        for r_idx, row_vals in enumerate(preview_rows):
-            for c_idx, val in enumerate(row_vals):
-                self.preview.setItem(r_idx, c_idx, QTableWidgetItem(val))
-        self.preview.resizeColumnsToContents()
-        if 1 <= suggested_row <= len(preview_rows):
-            self.preview.selectRow(suggested_row - 1)
-        self.preview.cellClicked.connect(lambda r, _c: self.spin.setValue(r + 1))
-        layout.addWidget(self.preview, 1)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def header_row(self) -> int:
-        return int(self.spin.value())
-
-
-class ExportOptionsDialog(QDialog):
-    def __init__(self, has_fail: bool, lang: str = DEFAULT_LANGUAGE, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("dlg_export_opts_title", lang))
-        layout = QVBoxLayout(self)
-        self.options: dict[str, QCheckBox] = {}
-        for key, label_key, checked in [
-            ("charts", "opt_charts", True),
-            ("summary", "opt_summary", True),
-            ("stats", "opt_stats", True),
-            ("failures", "opt_failures", has_fail),
-            ("data", "opt_data", True),
-        ]:
-            cb = QCheckBox(tr(label_key, lang))
-            cb.setChecked(checked)
-            self.options[key] = cb
-            layout.addWidget(cb)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def selected(self) -> dict[str, bool]:
-        return {k: v.isChecked() for k, v in self.options.items()}
-
 
 class AutoChartingWindow(QMainWindow):
-    """Main desktop window for Auto Charting for Cosmetic Data."""
+    """Main desktop window for Auto Charting for Cosmetic Data (Map by Vendors mode)."""
 
     def __init__(self, language: str | None = None):
         super().__init__()
@@ -414,8 +102,8 @@ class AutoChartingWindow(QMainWindow):
         self._lang = saved_lang if saved_lang in valid_codes else DEFAULT_LANGUAGE
 
         self.setWindowTitle(APP_DISPLAY_TITLE)
-        self.resize(1540, 960)
-        self.setMinimumSize(1120, 720)
+        self.resize(1560, 960)
+        self.setMinimumSize(1140, 720)
         self._apply_window_icon()
 
         # Core state
@@ -423,9 +111,11 @@ class AutoChartingWindow(QMainWindow):
         self.sheet_name: str = ""
         self.measurement_data: pd.DataFrame | None = None
         self.mapping_data: pd.DataFrame | None = None
-        self.mapping_source_label: str = ""
+        self.bm_data: pd.DataFrame | None = None
         self.data: pd.DataFrame | None = None
         self.mapping_info: dict | None = None
+        self._mapping_added_cols: set[str] = set()
+        self._bm_added_cols: set[str] = set()
         self._sheet_limits: dict[str, dict[str, float]] = {}
 
         # Chart & report state
@@ -438,13 +128,15 @@ class AutoChartingWindow(QMainWindow):
         self._pixmap_cache: dict[str, object] = {}
         self._chart_names: list[str] = []
         self._page: int = 0
+        self._stretch_x: float = 1.0
+        self._stretch_y: float = 1.0
         self._chart_data: pd.DataFrame | None = None
         self._full_filtered_data: pd.DataFrame | None = None
         self._chart_context: dict | None = None
         self._fail_selection_ready: bool = False
         self._selected_column_set: set[str] = set()
         self._all_numeric_cols: list[str] = []
-        self._child_windows: list[AutoChartingWindow] = []
+        self._child_windows: list[QMainWindow] = []
         self._last_status_key: str = "status_ready"
         self._last_status_kwargs: dict = {}
 
@@ -470,15 +162,16 @@ class AutoChartingWindow(QMainWindow):
         header = QFrame()
         header.setObjectName("topHeaderBar")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(14, 10, 14, 10)
-        h_layout.setSpacing(10)
+        h_layout.setContentsMargins(12, 9, 12, 9)
+        h_layout.setSpacing(7)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
         title_row = QHBoxLayout()
-        title_row.setSpacing(8)
+        title_row.setSpacing(7)
         self.title_label = QLabel(APP_NAME)
         self.title_label.setObjectName("appTitleLabel")
+        self.title_label.setMinimumWidth(255)
         self.version_badge = QLabel(APP_VERSION_TAG)
         self.version_badge.setObjectName("versionBadge")
         title_row.addWidget(self.title_label)
@@ -490,7 +183,7 @@ class AutoChartingWindow(QMainWindow):
         title_col.addWidget(self.subtitle_label)
         h_layout.addLayout(title_col)
 
-        h_layout.addSpacing(12)
+        h_layout.addSpacing(8)
         self.open_meas_btn = QPushButton()
         self.open_meas_btn.setObjectName("accentSecondary")
         self.open_meas_btn.clicked.connect(self.open_measurements)
@@ -498,7 +191,7 @@ class AutoChartingWindow(QMainWindow):
 
         self.data_label = QLabel()
         self.data_label.setObjectName("fileBadge")
-        self.data_label.setMaximumWidth(280)
+        self.data_label.setMaximumWidth(145)
         h_layout.addWidget(self.data_label)
 
         self.open_map_btn = QPushButton()
@@ -507,10 +200,24 @@ class AutoChartingWindow(QMainWindow):
 
         self.mapping_label = QLabel()
         self.mapping_label.setObjectName("fileBadge")
-        self.mapping_label.setMaximumWidth(260)
+        self.mapping_label.setMaximumWidth(125)
         h_layout.addWidget(self.mapping_label)
 
+        self.open_bm_btn = QPushButton()
+        self.open_bm_btn.clicked.connect(self.open_build_matrix)
+        h_layout.addWidget(self.open_bm_btn)
+
+        self.bm_label = QLabel()
+        self.bm_label.setObjectName("fileBadge")
+        self.bm_label.setMaximumWidth(125)
+        h_layout.addWidget(self.bm_label)
+
         h_layout.addStretch(1)
+
+        self.btn_topsub_mode = QPushButton()
+        self.btn_topsub_mode.setObjectName("modeButton")
+        self.btn_topsub_mode.clicked.connect(self.open_topsub_comparison)
+        h_layout.addWidget(self.btn_topsub_mode)
 
         self.lang_label = QLabel()
         self.lang_combo = QComboBox()
@@ -547,7 +254,7 @@ class AutoChartingWindow(QMainWindow):
         controls_layout.setContentsMargins(4, 2, 8, 12)
         controls_layout.setSpacing(10)
 
-        # Card 1: Data & Unit Mapping
+        # Card 1: Data, Unit Mapping & Build Matrix
         self.grp_mapping = QGroupBox()
         f1 = QFormLayout(self.grp_mapping)
         f1.setSpacing(7)
@@ -585,21 +292,33 @@ class AutoChartingWindow(QMainWindow):
         self.auto_map_btn.setObjectName("accentSecondary")
         self.auto_map_btn.clicked.connect(self.run_mapping)
         f1.addRow(self.auto_map_btn)
+
+        # Build Matrix bridge controls
+        self.lbl_bm_config = QLabel()
+        self.bm_config_key = QComboBox()
+        self.bm_config_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.bm_config_key.setMinimumContentsLength(10)
+        f1.addRow(self.lbl_bm_config, self.bm_config_key)
+
+        self.btn_bridge_bm = QPushButton()
+        self.btn_bridge_bm.setObjectName("accentSecondary")
+        self.btn_bridge_bm.clicked.connect(self.run_build_matrix_bridge)
+        f1.addRow(self.btn_bridge_bm)
         controls_layout.addWidget(self.grp_mapping)
 
-        # Card 2: Vendor & Breakdown Filters
+        # Card 2: Vendor & Breakdown Filters (with keyword search + Mapping vendor-only filter)
         self.grp_grouping = QGroupBox()
         f2 = QFormLayout(self.grp_grouping)
-        f2.setSpacing(7)
+        f2.setSpacing(6)
+        self.lbl_vendor_field = QLabel()
+        self.vendor_field_search = QLineEdit()
+        self.vendor_field_search.setClearButtonEnabled(True)
+        self.vendor_field_search.textChanged.connect(self._populate_vendor_breakdown_combos)
         self.vendor_column = QComboBox()
         self.vendor_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.vendor_column.setMinimumContentsLength(10)
-        self.facet_column = QComboBox()
-        self.facet_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.facet_column.setMinimumContentsLength(10)
-        self.lbl_vendor_field = QLabel()
-        self.lbl_breakdown_field = QLabel()
-        f2.addRow(self.lbl_vendor_field, self.vendor_column)
+        f2.addRow(self.lbl_vendor_field, self.vendor_field_search)
+        f2.addRow("", self.vendor_column)
 
         v_box = QVBoxLayout()
         v_box.setSpacing(3)
@@ -616,16 +335,23 @@ class AutoChartingWindow(QMainWindow):
         v_hdr.addWidget(self.btn_v_all)
         v_hdr.addWidget(self.btn_v_none)
         self.vendor_values = QListWidget()
-        self.vendor_values.setMinimumHeight(76)
-        self.vendor_values.setMaximumHeight(110)
+        self.vendor_values.setMinimumHeight(74)
+        self.vendor_values.setMaximumHeight(105)
         v_box.addLayout(v_hdr)
         v_box.addWidget(self.vendor_values)
         f2.addRow(v_box)
 
-        f2.addRow(self.lbl_breakdown_field, self.facet_column)
+        self.lbl_breakdown_field = QLabel()
+        self.facet_field_search = QLineEdit()
+        self.facet_field_search.setClearButtonEnabled(True)
+        self.facet_field_search.textChanged.connect(self._populate_vendor_breakdown_combos)
+        self.facet_column = QComboBox()
+        self.facet_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.facet_column.setMinimumContentsLength(10)
+        f2.addRow(self.lbl_breakdown_field, self.facet_field_search)
+        f2.addRow("", self.facet_column)
 
         b_box = QVBoxLayout()
-        b_box.setSpacing(3)
         b_hdr = QHBoxLayout()
         self.lbl_breakdown_values = QLabel()
         self.btn_b_all = QPushButton()
@@ -639,8 +365,8 @@ class AutoChartingWindow(QMainWindow):
         b_hdr.addWidget(self.btn_b_all)
         b_hdr.addWidget(self.btn_b_none)
         self.facet_values = QListWidget()
-        self.facet_values.setMinimumHeight(76)
-        self.facet_values.setMaximumHeight(110)
+        self.facet_values.setMinimumHeight(74)
+        self.facet_values.setMaximumHeight(105)
         b_box.addLayout(b_hdr)
         b_box.addWidget(self.facet_values)
         f2.addRow(b_box)
@@ -688,7 +414,7 @@ class AutoChartingWindow(QMainWindow):
 
         self.columns = QListWidget()
         self.columns.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.columns.setMinimumHeight(155)
+        self.columns.setMinimumHeight(150)
         self.columns.itemSelectionChanged.connect(self._sync_selected_columns)
         c3.addWidget(self.columns)
         controls_layout.addWidget(self.grp_charts)
@@ -759,7 +485,7 @@ class AutoChartingWindow(QMainWindow):
         s4.addWidget(self.multi_spec_box)
         controls_layout.addWidget(self.grp_specs)
 
-        # Card 5: Build & Export
+        # Card 5: Build & Export (including Save PPTX!)
         self.grp_actions = QGroupBox()
         a5 = QVBoxLayout(self.grp_actions)
         a5.setSpacing(8)
@@ -782,19 +508,23 @@ class AutoChartingWindow(QMainWindow):
         self.build_button.clicked.connect(self.build_charts)
         a5.addWidget(self.build_button)
 
-        exp_row = QHBoxLayout()
+        exp_row1 = QHBoxLayout()
         self.btn_save_png = QPushButton()
         self.btn_save_pdf = QPushButton()
         self.btn_export_xlsx = QPushButton()
-        self.btn_reset = QPushButton()
-        self.btn_reset.setObjectName("dangerSubtle")
+        self.btn_save_pptx = QPushButton()
         self.btn_save_png.clicked.connect(self.save_png)
         self.btn_save_pdf.clicked.connect(self.save_pdf)
         self.btn_export_xlsx.clicked.connect(self.export_excel)
+        self.btn_save_pptx.clicked.connect(self.save_pptx)
+        for btn in (self.btn_save_png, self.btn_save_pdf, self.btn_export_xlsx, self.btn_save_pptx):
+            exp_row1.addWidget(btn)
+        a5.addLayout(exp_row1)
+
+        self.btn_reset = QPushButton()
+        self.btn_reset.setObjectName("dangerSubtle")
         self.btn_reset.clicked.connect(self.start_over)
-        for btn in (self.btn_save_png, self.btn_save_pdf, self.btn_export_xlsx, self.btn_reset):
-            exp_row.addWidget(btn)
-        a5.addLayout(exp_row)
+        a5.addWidget(self.btn_reset)
         controls_layout.addWidget(self.grp_actions)
         controls_layout.addStretch(1)
 
@@ -810,7 +540,7 @@ class AutoChartingWindow(QMainWindow):
         self.preview_splitter = QSplitter(Qt.Orientation.Vertical)
         self.preview_splitter.setChildrenCollapsible(False)
 
-        # Top: Chart Card with Toolbar + Smooth Viewer
+        # Top: Chart Card with Toolbar + Stretch Sliders + Smooth Viewer
         chart_card = QFrame()
         chart_card.setObjectName("chartCard")
         cc_layout = QVBoxLayout(chart_card)
@@ -821,21 +551,40 @@ class AutoChartingWindow(QMainWindow):
         chart_toolbar.setObjectName("chartToolbar")
         tb_layout = QHBoxLayout(chart_toolbar)
         tb_layout.setContentsMargins(10, 6, 10, 6)
-        tb_layout.setSpacing(6)
+        tb_layout.setSpacing(5)
 
         self.prev = QPushButton("◀")
-        self.prev.setFixedWidth(34)
+        self.prev.setFixedWidth(32)
         self.next = QPushButton("▶")
-        self.next.setFixedWidth(34)
+        self.next.setFixedWidth(32)
         self.prev.clicked.connect(lambda: self.show_page(-1))
         self.next.clicked.connect(lambda: self.show_page(1))
         self.page_label = QLabel()
-        self.page_label.setStyleSheet("font-weight: 700; color: #1e293b; padding: 0 6px;")
+        self.page_label.setStyleSheet("font-weight: 700; color: #1e293b; padding: 0 5px;")
 
         tb_layout.addWidget(self.prev)
         tb_layout.addWidget(self.page_label)
         tb_layout.addWidget(self.next)
         tb_layout.addStretch(1)
+
+        # Horizontal & Vertical chart stretch controls
+        self.lbl_stretch_x = QLabel()
+        self.slider_x = QSlider(Qt.Orientation.Horizontal)
+        self.slider_x.setRange(60, 260)
+        self.slider_x.setValue(100)
+        self.slider_x.setFixedWidth(72)
+        self.lbl_stretch_y = QLabel()
+        self.slider_y = QSlider(Qt.Orientation.Horizontal)
+        self.slider_y.setRange(60, 260)
+        self.slider_y.setValue(100)
+        self.slider_y.setFixedWidth(72)
+        self.btn_stretch_reset = QPushButton("1:1")
+        self.btn_stretch_reset.setFixedWidth(36)
+        self.slider_x.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_y.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_x.sliderReleased.connect(self._on_stretch_committed)
+        self.slider_y.sliderReleased.connect(self._on_stretch_committed)
+        self.btn_stretch_reset.clicked.connect(self._reset_stretch)
 
         self.fit_button = QPushButton()
         self.fit_button.setCheckable(True)
@@ -846,27 +595,30 @@ class AutoChartingWindow(QMainWindow):
         self.actual_size_button.clicked.connect(self._on_actual_size)
 
         self.zoom_out_button = QPushButton("−")
-        self.zoom_out_button.setFixedWidth(32)
+        self.zoom_out_button.setFixedWidth(30)
         self.zoom_out_button.clicked.connect(lambda: self.chart_view.zoom_by(0.78))
 
         self.zoom_badge = QLabel("Fit")
         self.zoom_badge.setObjectName("zoomBadge")
         self.zoom_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.zoom_badge.setMinimumWidth(84)
+        self.zoom_badge.setMinimumWidth(98)
 
         self.zoom_in_button = QPushButton("+")
-        self.zoom_in_button.setFixedWidth(32)
+        self.zoom_in_button.setFixedWidth(30)
         self.zoom_in_button.clicked.connect(lambda: self.chart_view.zoom_by(1.28))
 
         self.zoom_reset_button = QPushButton()
         self.zoom_reset_button.clicked.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
-        tb_layout.addWidget(self.fit_button)
-        tb_layout.addWidget(self.actual_size_button)
-        tb_layout.addWidget(self.zoom_out_button)
-        tb_layout.addWidget(self.zoom_badge)
-        tb_layout.addWidget(self.zoom_in_button)
-        tb_layout.addWidget(self.zoom_reset_button)
+        for w in (
+            self.lbl_stretch_x, self.slider_x,
+            self.lbl_stretch_y, self.slider_y,
+            self.btn_stretch_reset,
+            self.fit_button, self.actual_size_button,
+            self.zoom_out_button, self.zoom_badge, self.zoom_in_button,
+            self.zoom_reset_button,
+        ):
+            tb_layout.addWidget(w)
         cc_layout.addWidget(chart_toolbar)
 
         self.chart_view = ChartPreviewView(self)
@@ -878,7 +630,6 @@ class AutoChartingWindow(QMainWindow):
         tables_splitter = QSplitter(Qt.Orientation.Horizontal)
         tables_splitter.setChildrenCollapsible(False)
 
-        # Summary card
         summary_card = QFrame()
         summary_card.setObjectName("tableCard")
         sc_layout = QVBoxLayout(summary_card)
@@ -894,7 +645,6 @@ class AutoChartingWindow(QMainWindow):
         sc_layout.addWidget(self.summary_table, 1)
         tables_splitter.addWidget(summary_card)
 
-        # Fail SN card
         fail_card = QFrame()
         fail_card.setObjectName("tableCard")
         fc_layout = QVBoxLayout(fail_card)
@@ -933,10 +683,9 @@ class AutoChartingWindow(QMainWindow):
         self.main_splitter.addWidget(right_panel)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes([500, 1040])
+        self.main_splitter.setSizes([500, 1060])
         body_layout.addWidget(self.main_splitter, 1)
 
-        # Status bar footer
         status_row = QHBoxLayout()
         status_row.setContentsMargins(2, 2, 2, 0)
         status_row.setSpacing(10)
@@ -954,18 +703,18 @@ class AutoChartingWindow(QMainWindow):
 
         root.addWidget(body_wrap, 1)
 
-        # Connections
         self.vendor_column.currentTextChanged.connect(self._refresh_filters)
         self.facet_column.currentTextChanged.connect(self._refresh_filters)
         self.single_mode.toggled.connect(self._spec_mode_changed)
         self.multi_mode.toggled.connect(self._spec_mode_changed)
 
-        # Table pinch / Ctrl+wheel zoom
-        zoom_targets: dict[QObject, QTableWidget] = {}
-        for tbl in (self.summary_table, self.fail_table):
-            zoom_targets[tbl] = tbl
-            zoom_targets[tbl.viewport()] = tbl
-        self._table_zoom_filter = _TableZoomFilter(zoom_targets, self)
+        zoom_targets = {
+            self.summary_table: self.summary_table,
+            self.summary_table.viewport(): self.summary_table,
+            self.fail_table: self.fail_table,
+            self.fail_table.viewport(): self.fail_table,
+        }
+        self._table_zoom_filter = TableZoomFilter(zoom_targets, self)
         for target in zoom_targets:
             target.installEventFilter(self._table_zoom_filter)
 
@@ -980,7 +729,6 @@ class AutoChartingWindow(QMainWindow):
         self._lang = str(code)
         self._settings.setValue("language", self._lang)
         self._apply_language()
-        # Re-render active charts in the newly selected language cleanly
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
 
@@ -990,10 +738,14 @@ class AutoChartingWindow(QMainWindow):
         self.lang_label.setText(self._t("language_label"))
         self.open_meas_btn.setText(self._t("open_measurements"))
         self.open_map_btn.setText(self._t("open_mapping"))
+        self.open_bm_btn.setText(self._t("open_build_matrix"))
+        self.btn_topsub_mode.setText(self._t("mode_topsub_fatp"))
         if self.measurement_data is None:
             self.data_label.setText(self._t("meas_not_loaded"))
         if self.mapping_data is None:
             self.mapping_label.setText(self._t("mapping_optional"))
+        if self.bm_data is None:
+            self.bm_label.setText(self._t("bm_optional"))
 
         self.grp_mapping.setTitle(self._t("sec_data_mapping"))
         self.grp_grouping.setTitle(self._t("sec_grouping"))
@@ -1017,9 +769,14 @@ class AutoChartingWindow(QMainWindow):
         self.duplicate_mode.blockSignals(False)
 
         self.auto_map_btn.setText(self._t("auto_map_btn"))
+        self.lbl_bm_config.setText(self._t("bm_config_key"))
+        self.btn_bridge_bm.setText(self._t("bm_bridge_btn"))
+
         self.lbl_vendor_field.setText(self._t("vendor_field"))
+        self.vendor_field_search.setPlaceholderText(self._t("search_vendor_field"))
         self.lbl_vendor_values.setText(self._t("vendor_values"))
         self.lbl_breakdown_field.setText(self._t("breakdown_field"))
+        self.facet_field_search.setPlaceholderText(self._t("search_breakdown_field"))
         self.lbl_breakdown_values.setText(self._t("breakdown_values"))
         for b in (self.btn_v_all, self.btn_b_all):
             b.setText(self._t("select_all"))
@@ -1064,8 +821,14 @@ class AutoChartingWindow(QMainWindow):
         self.btn_save_png.setText(self._t("save_png"))
         self.btn_save_pdf.setText(self._t("save_pdf"))
         self.btn_export_xlsx.setText(self._t("export_excel"))
+        self.btn_save_pptx.setText(self._t("save_pptx"))
         self.btn_reset.setText(self._t("start_over"))
 
+        self.lbl_stretch_x.setText(self._t("stretch_x"))
+        self.lbl_stretch_y.setText(self._t("stretch_y"))
+        self.slider_x.setToolTip(self._t("stretch_tooltip"))
+        self.slider_y.setToolTip(self._t("stretch_tooltip"))
+        self.btn_stretch_reset.setText(self._t("stretch_reset"))
         self.fit_button.setText(self._t("fit_to_frame"))
         self.actual_size_button.setText(self._t("actual_size"))
         self.zoom_in_button.setToolTip(self._t("zoom_in"))
@@ -1092,6 +855,11 @@ class AutoChartingWindow(QMainWindow):
         if self._last_status_key:
             self.status.setText(self._t(self._last_status_key, **self._last_status_kwargs))
 
+    def open_topsub_comparison(self) -> None:
+        win = TopSubComparisonWindow(language=self._lang)
+        win.show()
+        self._child_windows.append(win)
+
     # ── Status & Error Helpers ──────────────────────────────────────────────
     def _progress(self, value: int, message: str, *, status_key: str | None = None, status_kwargs: dict | None = None) -> None:
         self.progress.setValue(value)
@@ -1108,7 +876,30 @@ class AutoChartingWindow(QMainWindow):
         self.status.setText(f"ERROR — {message}")
         QMessageBox.critical(self, self._t("error_title"), message)
 
-    # ── Preview Zoom Callbacks ──────────────────────────────────────────────
+    # ── Stretch & Zoom Callbacks ────────────────────────────────────────────
+    def _on_stretch_sliding(self, *_args) -> None:
+        sx = self.slider_x.value() / 100.0
+        sy = self.slider_y.value() / 100.0
+        self.chart_view.set_preview_stretch(sx / max(0.01, self._stretch_x), sy / max(0.01, self._stretch_y))
+
+    def _on_stretch_committed(self) -> None:
+        self._stretch_x = self.slider_x.value() / 100.0
+        self._stretch_y = self.slider_y.value() / 100.0
+        if self._full_filtered_data is not None and self._chart_context is not None:
+            self._render_composed_chart_data(self._selected_fail_sns() or None)
+
+    def _reset_stretch(self) -> None:
+        self.slider_x.blockSignals(True)
+        self.slider_y.blockSignals(True)
+        self.slider_x.setValue(100)
+        self.slider_y.setValue(100)
+        self.slider_x.blockSignals(False)
+        self.slider_y.blockSignals(False)
+        self._stretch_x = 1.0
+        self._stretch_y = 1.0
+        if self._full_filtered_data is not None and self._chart_context is not None:
+            self._render_composed_chart_data(self._selected_fail_sns() or None)
+
     def _on_fit_toggled(self, checked: bool) -> None:
         self.chart_view.set_fit_mode(checked)
 
@@ -1128,18 +919,12 @@ class AutoChartingWindow(QMainWindow):
 
     def open_measurements(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(
-                self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)"
-            )
+            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_meas"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
             template, ok = QInputDialog.getItem(
-                self,
-                self._t("dlg_select_template"),
-                self._t("dlg_template_prompt"),
-                ["Fleet Data - PE Format", "Fleet Data - Insight Raw"],
-                0,
-                False,
+                self, self._t("dlg_select_template"), self._t("dlg_template_prompt"),
+                ["Fleet Data - PE Format", "Fleet Data - Insight Raw"], 0, False,
             )
             if not ok:
                 return
@@ -1160,9 +945,7 @@ class AutoChartingWindow(QMainWindow):
                 header_row = hdr_dialog.header_row()
 
             if len(chosen) > 1 and QMessageBox.question(
-                self,
-                self._t("dlg_select_sheets_title"),
-                self._t("dlg_multi_sheets_q", count=len(chosen)),
+                self, self._t("dlg_select_sheets_title"), self._t("dlg_multi_sheets_q", count=len(chosen)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             ) == QMessageBox.StandardButton.Cancel:
                 return
@@ -1171,8 +954,8 @@ class AutoChartingWindow(QMainWindow):
                 if template == "Fleet Data - PE Format":
                     frame, limits, skipped = self._read_measurement(path, sheet)
                 else:
-                    frame = read_insight_raw_sheet(path, sheet, header_row)
-                    limits, skipped = {}, 0
+                    frame, limits = read_insight_raw_sheet(path, sheet, header_row, return_limits=True)
+                    skipped = 0
                 if len(chosen) == 1:
                     self._set_measurements(Path(path), frame, sheet, limits=limits, skipped_limit_rows=skipped)
                 else:
@@ -1196,8 +979,10 @@ class AutoChartingWindow(QMainWindow):
         self.sheet_name = sheet
         self.measurement_data = frame
         self.data = frame.copy()
+        self._mapping_added_cols = set()
+        self._bm_added_cols = set()
         self._sheet_limits = dict(limits or {})
-        self.btn_auto_fill_specs.setVisible(bool(self._sheet_limits))
+        self.btn_auto_fill_specs.setVisible(self.multi_mode.isChecked() and bool(self._sheet_limits))
         self.data_label.setText(f"{path.name} — {sheet} ({len(frame):,})")
         self._selected_column_set.clear()
         self._refresh_controls()
@@ -1206,9 +991,7 @@ class AutoChartingWindow(QMainWindow):
 
     def open_mapping(self) -> None:
         try:
-            path, _ = QFileDialog.getOpenFileName(
-                self, self._t("dlg_open_map"), "", "Excel (*.xlsx *.xlsm)"
-            )
+            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_map"), "", "Excel (*.xlsx *.xlsm)")
             if not path:
                 return
             sheets = pd.ExcelFile(path).sheet_names
@@ -1221,6 +1004,25 @@ class AutoChartingWindow(QMainWindow):
             self.mapping_label.setText(f"{Path(path).name} — {sheet}")
             self._refresh_mapping_key_combo()
             self._progress(100, self._t("status_mapping_loaded", rows=len(self.mapping_data)))
+        except Exception as exc:
+            self._error(str(exc))
+
+    def open_build_matrix(self) -> None:
+        try:
+            path, _ = QFileDialog.getOpenFileName(self, self._t("dlg_open_bm"), "", "Excel (*.xlsx *.xlsm)")
+            if not path:
+                return
+            sheets = pd.ExcelFile(path).sheet_names
+            default_idx = next((i for i, s in enumerate(sheets) if s.strip().casefold() == "fatp"), 0)
+            sheet = sheets[0]
+            if len(sheets) > 1:
+                sheet, ok = QInputDialog.getItem(self, self._t("dlg_open_bm"), "Sheet:", sheets, default_idx, False)
+                if not ok:
+                    return
+            self.bm_data = read_build_matrix_sheet(path, sheet)
+            self.bm_label.setText(f"{Path(path).name} — {sheet} ({len(self.bm_data)})")
+            self._refresh_bm_config_combo()
+            self._progress(100, self._t("status_bm_loaded", rows=len(self.bm_data), cols=len(self.bm_data.columns)))
         except Exception as exc:
             self._error(str(exc))
 
@@ -1241,6 +1043,38 @@ class AutoChartingWindow(QMainWindow):
         best = detect_best_mapping_key(self.measurement_data, self.unit_key.currentText(), self.mapping_data) or ""
         self._combo(self.mapping_key, [str(c) for c in self.mapping_data.columns], best)
 
+    def _refresh_bm_config_combo(self) -> None:
+        if self.data is None:
+            return
+        names = [str(c) for c in self.data.columns]
+        # Prefer Mapping List 'Configs' when available, else measurement 'Config'
+        preferred = "Configs" if "Configs" in names else (detect_config_column(self.data) or "")
+        self._combo(self.bm_config_key, names, preferred)
+
+    def _populate_vendor_breakdown_combos(self, *_) -> None:
+        if self.data is None:
+            return
+        all_cols = [str(c) for c in self.data.columns]
+        v_eligible = filter_vendor_breakdown_fields(
+            all_cols, self._mapping_added_cols, self._bm_added_cols, self.vendor_field_search.text()
+        )
+        b_eligible = filter_vendor_breakdown_fields(
+            all_cols, self._mapping_added_cols, self._bm_added_cols, self.facet_field_search.text()
+        )
+
+        prev_vendor = self.vendor_column.currentText()
+        auto_vendor = detect_group_column(self.data[v_eligible]) if v_eligible else ""
+        self._combo(self.vendor_column, v_eligible, prev_vendor if prev_vendor in v_eligible else (auto_vendor or ""))
+
+        prev_facet = self.facet_column.currentText()
+        auto_facet = next(
+            (c for c in b_eligible if c.casefold().replace("_", " ") in {
+                "trackpad vendor", "trackpad", "build matrix", "bm", "product", "station", "config", "configs", "housing vendor", "top case vendor"
+            }),
+            "",
+        )
+        self._combo(self.facet_column, b_eligible, prev_facet if prev_facet in b_eligible else auto_facet)
+
     def _refresh_controls(self) -> None:
         if self.measurement_data is None or self.data is None:
             return
@@ -1252,21 +1086,8 @@ class AutoChartingWindow(QMainWindow):
             prev_unit_key if prev_unit_key in self.measurement_data.columns else detected_key,
         )
         self._refresh_mapping_key_combo()
-
-        names = [str(c) for c in self.data.columns]
-        prev_vendor = self.vendor_column.currentText()
-        vendor_sel = prev_vendor if prev_vendor in names else (detect_group_column(self.data) or "")
-        self._combo(self.vendor_column, names, vendor_sel)
-
-        prev_facet = self.facet_column.currentText()
-        facet_auto = next(
-            (c for c in names if c.casefold().replace("_", " ") in {
-                "trackpad vendor", "trackpad", "build matrix", "bm", "product", "station", "config", "configs"
-            }),
-            "",
-        )
-        self._combo(self.facet_column, names, prev_facet if prev_facet in names else facet_auto)
-
+        self._refresh_bm_config_combo()
+        self._populate_vendor_breakdown_combos()
         self._all_numeric_cols = numeric_columns(self.data)
         self._selected_column_set &= set(self._all_numeric_cols)
         self._populate_columns()
@@ -1289,7 +1110,6 @@ class AutoChartingWindow(QMainWindow):
         self._update_column_counter()
 
     def _sync_selected_columns(self) -> None:
-        # Preserve selections for currently hidden (filtered-out) items while updating visible ones!
         visible = {self.columns.item(i).text() for i in range(self.columns.count())}
         visible_selected = {i.text() for i in self.columns.selectedItems()}
         self._selected_column_set = (self._selected_column_set - visible) | visible_selected
@@ -1320,7 +1140,6 @@ class AutoChartingWindow(QMainWindow):
         )
 
     def selected_columns(self) -> list[str]:
-        """Return selected measurement columns in their natural workbook X-axis order."""
         if not self._all_numeric_cols:
             return [i.text() for i in self.columns.selectedItems()]
         return [c for c in self._all_numeric_cols if c in self._selected_column_set]
@@ -1336,7 +1155,6 @@ class AutoChartingWindow(QMainWindow):
                 for v in vals:
                     it = QListWidgetItem(v)
                     it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                    # Uncheck "(blank)" by default when real values exist to prevent empty panels
                     checked = not (v == "(blank)" and has_non_blank)
                     it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
                     widget.addItem(it)
@@ -1368,6 +1186,8 @@ class AutoChartingWindow(QMainWindow):
                 fuzzy=self.fuzzy_enabled.isChecked(),
                 fuzzy_threshold=self.fuzzy_threshold.value(),
             )
+            self._mapping_added_cols = set(self.mapping_info.get("mapped_columns", []))
+            self._bm_added_cols = set()
             self._refresh_controls()
             self._progress(
                 100,
@@ -1377,6 +1197,28 @@ class AutoChartingWindow(QMainWindow):
                     total=self.mapping_info["unit_rows"],
                     rate=self.mapping_info["match_rate_pct"],
                     fuzzy=self.mapping_info["fuzzy_matches"],
+                ),
+            )
+        except Exception as exc:
+            self._error(str(exc))
+
+    def run_build_matrix_bridge(self) -> None:
+        if self.data is None or self.bm_data is None:
+            self._error("Load measurement/mapping data and Build Matrix first.")
+            return
+        try:
+            cfg_col = self.bm_config_key.currentText() or detect_config_column(self.data)
+            self.data, bm_info = map_build_matrix(self.data, self.bm_data, data_config_col=cfg_col)
+            self._bm_added_cols |= set(bm_info.get("bm_columns", []))
+            self._refresh_controls()
+            self._progress(
+                100,
+                self._t(
+                    "status_bm_bridged",
+                    matched=bm_info["matched_rows"],
+                    total=bm_info["unit_rows"],
+                    rate=bm_info["match_rate_pct"],
+                    cols=len(bm_info["bm_columns"]),
                 ),
             )
         except Exception as exc:
@@ -1401,20 +1243,23 @@ class AutoChartingWindow(QMainWindow):
             self.spec_table.removeRow(row)
 
     def _spec_rows(self) -> list[dict[str, str]]:
-        rows = []
-        for r in range(self.spec_table.rowCount()):
-            rows.append({
+        return [
+            {
                 name: (self.spec_table.item(r, c).text().strip() if self.spec_table.item(r, c) else "")
                 for c, name in enumerate(SPEC_COLUMNS)
-            })
-        return rows
+            }
+            for r in range(self.spec_table.rowCount())
+        ]
 
     def auto_fill_sheet_specs(self) -> None:
-        cols = self.selected_columns()
-        if not cols:
+        """Strictly fill specs ONLY for the currently selected measurement columns."""
+        selected = self.selected_columns()
+        if not selected:
             self._error(self._t("err_select_cols"))
             return
-        rows = build_spec_rows_from_sheet_limits(cols, self._sheet_limits)
+        # Clear any previously populated rows so unselected specs never remain
+        self.spec_table.setRowCount(0)
+        rows = build_spec_rows_from_sheet_limits(selected, self._sheet_limits)
         if not rows:
             self._progress(0, self._t("status_no_sheet_specs"))
             return
@@ -1562,7 +1407,6 @@ class AutoChartingWindow(QMainWindow):
             self._progress(75, "Rendering high-DPI charts…")
             self._render_composed_chart_data(None)
 
-            # Summary counts for status bar
             filtered_vals = filtered[cols].apply(pd.to_numeric, errors="coerce")
             filtered_fail_mask = compute_row_fail_mask(filtered_vals, cols, specs=specs)
             n_total = len(filtered)
@@ -1600,6 +1444,8 @@ class AutoChartingWindow(QMainWindow):
                 spec_mode=ctx["spec_mode"],
                 figure=figure,
                 lang=self._lang,
+                stretch_x=self._stretch_x,
+                stretch_y=self._stretch_y,
             )
             if chart_name == "Multi-Line Trend Chart" and ctx["vendor"]:
                 render_facet_chart(
@@ -1760,6 +1606,9 @@ class AutoChartingWindow(QMainWindow):
     def export_excel(self) -> None:
         self._save_report("xlsx")
 
+    def save_pptx(self) -> None:
+        self._save_report("pptx")
+
     def _save_report(self, kind: str) -> None:
         if not self._chart_figures:
             self._error(self._t("err_build_first"))
@@ -1769,9 +1618,10 @@ class AutoChartingWindow(QMainWindow):
             self.status.setText(self._t("status_export_cancelled"))
             return
         default_name = f"Cosmetic_Data_Report_{APP_VERSION_TAG}.{kind}"
+        title_key = "save_pdf" if kind == "pdf" else ("save_pptx" if kind == "pptx" else "export_excel")
         path, _ = QFileDialog.getSaveFileName(
             self,
-            self._t("save_pdf" if kind == "pdf" else "export_excel"),
+            self._t(title_key),
             default_name,
             f"{kind.upper()} (*.{kind})",
         )
@@ -1784,6 +1634,21 @@ class AutoChartingWindow(QMainWindow):
             fails = self._last_failures if opts["failures"] else pd.DataFrame()
             if kind == "pdf":
                 out = export_pdf_report(
+                    path,
+                    figs,
+                    summary,
+                    self._last_overall,
+                    f"{APP_DISPLAY_TITLE} Report",
+                    stats=stats,
+                    failures=fails,
+                    include_charts=opts["charts"],
+                    include_summary=opts["summary"],
+                    include_stats=opts["stats"],
+                    include_failures=opts["failures"],
+                    lang=self._lang,
+                )
+            elif kind == "pptx":
+                out = export_pptx_report(
                     path,
                     figs,
                     summary,
@@ -1828,8 +1693,11 @@ class AutoChartingWindow(QMainWindow):
     def start_over(self) -> None:
         self.measurement_data = None
         self.mapping_data = None
+        self.bm_data = None
         self.data = None
         self.mapping_info = None
+        self._mapping_added_cols = set()
+        self._bm_added_cols = set()
         self._sheet_limits = {}
         self._last_stats = None
         self._last_overall = None
@@ -1848,10 +1716,13 @@ class AutoChartingWindow(QMainWindow):
 
         self.data_label.setText(self._t("meas_not_loaded"))
         self.mapping_label.setText(self._t("mapping_optional"))
-        for combo in (self.unit_key, self.mapping_key, self.vendor_column, self.facet_column):
+        self.bm_label.setText(self._t("bm_optional"))
+        for combo in (self.unit_key, self.mapping_key, self.bm_config_key, self.vendor_column, self.facet_column):
             combo.clear()
         for lst in (self.vendor_values, self.facet_values, self.columns):
             lst.clear()
+        self.vendor_field_search.clear()
+        self.facet_field_search.clear()
         self.numeric_search.clear()
         self.usl.clear()
         self.target.clear()
@@ -1866,6 +1737,7 @@ class AutoChartingWindow(QMainWindow):
         self.fail_table.setColumnCount(0)
         self.chart_view.clear_chart()
         self.page_label.setText(self._t("chart_page_empty"))
+        self._reset_stretch()
         self._update_column_counter()
         self._progress(0, self._t("status_reset"))
 

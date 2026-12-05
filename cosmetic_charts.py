@@ -1,6 +1,7 @@
 """Core analytics, spec validation, high-DPI charting, and reporting for Cosmetic Data."""
 from __future__ import annotations
 
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ import re
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.font_manager as fm
+import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.figure import Figure
@@ -19,8 +21,8 @@ from PIL import Image as PILImage
 
 from deduplication_fix import deduplicate_units
 from i18n import DEFAULT_LANGUAGE, tr
-from insight_raw_reader import read_insight_raw_sheet
-from version import APP_DISPLAY_TITLE
+from insight_raw_reader import extract_insight_raw_limits, read_insight_raw_sheet
+from version import APP_AUTHOR, APP_DISPLAY_TITLE, APP_NAME, APP_VERSION_TAG
 
 CHART_TYPES = [
     "Multi-Line Trend Chart",
@@ -382,6 +384,333 @@ def auto_map_units(
         "mapping_key": mapping_key,
         "mapped_columns": append_columns,
         "fuzzy_matches": fuzzy_count,
+    }
+
+
+def _dedupe_column_names(names: list[str]) -> list[str]:
+    result: list[str] = []
+    counts: dict[str, int] = {}
+    for idx, raw_name in enumerate(names):
+        base = str(raw_name).strip() if raw_name is not None and str(raw_name).strip() else f"Field_{idx}"
+        if base in counts:
+            counts[base] += 1
+            result.append(f"{base}.{counts[base]}")
+        else:
+            counts[base] = 0
+            result.append(base)
+    return result
+
+
+def read_build_matrix_sheet(path, sheet_name) -> pd.DataFrame:
+    """Read a Build Matrix worksheet, locate its 'Configs' header, and transpose rows/cols.
+
+    In Build Matrix sheets (e.g. FATP), rows represent attribute names (Configs, Build Date,
+    A model, Keyboard, Color, TC, MLB, BC, Trackpad, DH, ...) and columns represent individual
+    build configs. Transposing converts each config into a row so it can be mapped against
+    Mapping List / Fleet Data.
+    """
+    raw = pd.read_excel(path, sheet_name=sheet_name, header=None, dtype=object)
+    if raw.empty:
+        raise ValueError(f"Build Matrix worksheet '{sheet_name}' is empty.")
+
+    anchor: tuple[int, int] | None = None
+    for r in range(min(30, raw.shape[0])):
+        for c in range(raw.shape[1]):
+            val = raw.iat[r, c]
+            if pd.notna(val) and str(val).strip().casefold() in {"configs", "config"}:
+                anchor = (r, c)
+                break
+        if anchor is not None:
+            break
+
+    if anchor is None:
+        raise ValueError(f"Could not find 'Configs' header cell in Build Matrix sheet '{sheet_name}'.")
+
+    r0, c0 = anchor
+    # Collect valid config columns starting from c0 + 1
+    config_cols: list[int] = []
+    config_names: list[str] = []
+    for c in range(c0 + 1, raw.shape[1]):
+        val = raw.iat[r0, c]
+        if pd.notna(val) and str(val).strip():
+            config_cols.append(c)
+            config_names.append(str(val).strip())
+
+    if not config_cols:
+        raise ValueError(f"No config columns found to the right of 'Configs' in sheet '{sheet_name}'.")
+
+    # Collect field rows from r0 + 1 downward where column c0 has a non-empty field name
+    field_names: list[str] = ["Configs"]
+    records: list[list[object]] = [[cfg] for cfg in config_names]
+
+    for r in range(r0 + 1, raw.shape[0]):
+        fname_val = raw.iat[r, c0]
+        if pd.isna(fname_val) or not str(fname_val).strip():
+            continue
+        fname = re.sub(r"\s+", " ", str(fname_val).strip())
+        row_vals = [raw.iat[r, c] for c in config_cols]
+        # Skip completely empty separator rows
+        if all(pd.isna(v) or not str(v).strip() for v in row_vals):
+            continue
+        field_names.append(fname)
+        for idx, v in enumerate(row_vals):
+            cleaned = None if pd.isna(v) else (str(v).strip() if isinstance(v, str) else v)
+            records[idx].append(cleaned)
+
+    unique_cols = _dedupe_column_names(field_names)
+    transposed = pd.DataFrame(records, columns=unique_cols)
+    transposed = transposed[transposed["Configs"].notna() & transposed["Configs"].astype(str).str.strip().ne("")]
+    return transposed.drop_duplicates(subset=["Configs"], keep="first").reset_index(drop=True)
+
+
+def detect_config_column(data: pd.DataFrame | None) -> str | None:
+    if data is None or data.empty:
+        return None
+    norm_map = {_norm_name(c): str(c) for c in data.columns}
+    for hint in ("configs", "config", "specialbuildname", "buildconfig"):
+        if hint in norm_map:
+            return norm_map[hint]
+    for c in data.columns:
+        if "config" in _norm_name(c):
+            return str(c)
+    return None
+
+
+def _norm_config(value) -> str:
+    if pd.isna(value):
+        return ""
+    return re.sub(r"\s+", "", str(value).strip().casefold())
+
+
+def map_build_matrix(
+    data: pd.DataFrame,
+    bm_df: pd.DataFrame,
+    data_config_col: str | None = None,
+    bm_config_col: str | None = None,
+) -> tuple[pd.DataFrame, dict]:
+    """Bridge Build Matrix metadata onto `data` using normalized Config values."""
+    if data is None or bm_df is None:
+        raise ValueError("Load measurement/mapping data and Build Matrix first.")
+    data_config_col = data_config_col or detect_config_column(data)
+    bm_config_col = bm_config_col or detect_config_column(bm_df)
+    if not data_config_col or data_config_col not in data:
+        raise ValueError("Select a valid Config column in your measurement/mapping data.")
+    if not bm_config_col or bm_config_col not in bm_df:
+        raise ValueError("Select a valid Config column in the Build Matrix.")
+
+    append_cols = [c for c in bm_df.columns if c != bm_config_col]
+    right = bm_df[[bm_config_col, *append_cols]].copy()
+    right["__cfg_key"] = right[bm_config_col].map(_norm_config)
+    right = right[right["__cfg_key"].ne("")].drop_duplicates("__cfg_key", keep="first")
+    lookup = right.set_index("__cfg_key")[append_cols]
+    lookup_set = set(lookup.index)
+
+    keys_out = [
+        _norm_config(v) if _norm_config(v) in lookup_set else None
+        for v in data[data_config_col]
+    ]
+    base = data.copy().reset_index(drop=True)
+    added_names: list[str] = []
+    if append_cols:
+        meta = lookup.reindex(keys_out).reset_index(drop=True)
+        renamed: dict[str, str] = {}
+        existing = set(base.columns)
+        for c in meta.columns:
+            out_name = c if c not in existing else f"BM: {c}"
+            while out_name in existing or out_name in renamed.values():
+                out_name = f"{out_name}_bm"
+            renamed[c] = out_name
+            added_names.append(out_name)
+        meta = meta.rename(columns=renamed)
+        result = pd.concat([base, meta], axis=1)
+    else:
+        result = base
+
+    matched = sum(k is not None for k in keys_out)
+    total = len(result)
+    return result, {
+        "unit_rows": total,
+        "matched_rows": matched,
+        "match_rate_pct": matched / total * 100 if total else 0.0,
+        "data_config_col": data_config_col,
+        "bm_config_col": bm_config_col,
+        "bm_columns": added_names,
+    }
+
+
+def normalize_component_sn(value) -> str:
+    """Normalize component serials (e.g. Top Case COMPSN 'DWNHVK0000R0001Q44+4' -> 'DWNHVK0000R0001Q44')."""
+    if pd.isna(value):
+        return ""
+    text = str(value).strip().upper()
+    if "+" in text:
+        text = text.split("+", 1)[0]
+    text = re.sub(r"\.0+$", "", text)
+    return re.sub(r"[^A-Z0-9]", "", text)
+
+
+def detect_topcase_sn_column(
+    mapping_data: pd.DataFrame | None,
+    topsub_data: pd.DataFrame | None = None,
+    topsub_sn_col: str | None = None,
+) -> str | None:
+    """Find the Top Case SN column in Mapping List with highest overlap against Top Sub SNs."""
+    if mapping_data is None or mapping_data.empty:
+        return None
+    candidates = [
+        str(c) for c in mapping_data.columns
+        if ("topcase" in _norm_name(c) and ("sn" in _norm_name(c) or "compsn" in _norm_name(c)))
+    ]
+    if not candidates:
+        candidates = [str(c) for c in mapping_data.columns if "compsn" in _norm_name(c)]
+    fallback = candidates[0] if candidates else detect_key_column(mapping_data)
+
+    if topsub_data is None or topsub_data.empty or not topsub_sn_col or topsub_sn_col not in topsub_data:
+        return fallback
+    sample_ts = {normalize_component_sn(v) for v in topsub_data[topsub_sn_col].dropna().head(300) if normalize_component_sn(v)}
+    if not sample_ts:
+        return fallback
+
+    best_col = fallback
+    best_hits = 0
+    scan_cols = candidates or [str(c) for c in mapping_data.columns if "sn" in _norm_name(c)]
+    for col in scan_cols:
+        series = mapping_data[col].dropna()
+        if series.empty:
+            continue
+        col_keys = {normalize_component_sn(v) for v in series.head(6000)}
+        hits = len(sample_ts & col_keys)
+        if hits > best_hits:
+            best_hits = hits
+            best_col = col
+    return best_col
+
+
+_POINT_CODE_RE = re.compile(r"(\d{2,3}[A-Z]{1,3})$", re.IGNORECASE)
+
+
+def pair_measurement_columns(topsub_cols: list[str], fatp_cols: list[str]) -> list[tuple[str, str, str]]:
+    """Pair measurement columns between Top Sub and FATP Fleet in FATP X-axis order.
+
+    Returns list of (display_label, topsub_col, fatp_col).
+    """
+    ts_exact = {str(c).strip(): str(c) for c in topsub_cols}
+    # Index non-raw code columns first (e.g., OFFSET_F1_31AA -> 31AA), ignore *_TC_Raw / *_TP_Raw
+    ts_by_code: dict[str, str] = {}
+    for c in topsub_cols:
+        cs = str(c).strip()
+        if cs.casefold().endswith("_raw"):
+            continue
+        m = _POINT_CODE_RE.search(cs)
+        if m:
+            code = m.group(1).upper()
+            ts_by_code.setdefault(code, cs)
+
+    paired: list[tuple[str, str, str]] = []
+    seen_labels: set[str] = set()
+    for fc in fatp_cols:
+        fcs = str(fc).strip()
+        if fcs in seen_labels:
+            continue
+        if fcs in ts_exact:
+            paired.append((fcs, ts_exact[fcs], fcs))
+            seen_labels.add(fcs)
+            continue
+        m = _POINT_CODE_RE.search(fcs)
+        if m:
+            code = m.group(1).upper()
+            if code in ts_by_code:
+                paired.append((fcs, ts_by_code[code], fcs))
+                seen_labels.add(fcs)
+    return paired
+
+
+def bridge_topsub_and_fatp(
+    topsub_df: pd.DataFrame,
+    fatp_df: pd.DataFrame,
+    mapping_df: pd.DataFrame,
+    *,
+    topsub_sn_col: str,
+    map_tc_col: str,
+    map_unit_col: str,
+    fatp_sn_col: str,
+    dup_mode: str = "Keep last + NG",
+    bm_df: pd.DataFrame | None = None,
+    bm_config_col: str | None = None,
+) -> dict:
+    """Bridge Top Sub (Top Case SN) ↔ Mapping List ↔ FATP Fleet (Unit SN) + optional Build Matrix."""
+    for name, df in (("Top Sub", topsub_df), ("FATP Fleet", fatp_df), ("Mapping List", mapping_df)):
+        if df is None or df.empty:
+            raise ValueError(f"{name} workbook is empty or not loaded.")
+    if topsub_sn_col not in topsub_df:
+        raise ValueError(f"Column '{topsub_sn_col}' not found in Top Sub data.")
+    if map_tc_col not in mapping_df or map_unit_col not in mapping_df:
+        raise ValueError("Invalid Mapping List SN columns selected.")
+    if fatp_sn_col not in fatp_df:
+        raise ValueError(f"Column '{fatp_sn_col}' not found in FATP Fleet data.")
+
+    # Deduplicate Top Sub and FATP first using normalized keys
+    ts_clean = deduplicate_units(topsub_df, topsub_sn_col, mode="Keep last" if dup_mode == "Keep last + NG" else dup_mode)
+    fatp_clean = deduplicate_units(fatp_df, fatp_sn_col, mode="Keep last" if dup_mode == "Keep last + NG" else dup_mode)
+
+    # Build Mapping lookup indexed by normalized Top Case SN and Unit SN
+    meta_cols = [c for c in mapping_df.columns if c not in {map_tc_col, map_unit_col}]
+    mp_sub = mapping_df[[map_tc_col, map_unit_col, *meta_cols]].copy()
+    mp_sub["__tc_key"] = mp_sub[map_tc_col].map(normalize_component_sn)
+    mp_sub["__unit_key"] = mp_sub[map_unit_col].map(_norm_key)
+    mp_sub = mp_sub[mp_sub["__tc_key"].ne("") & mp_sub["__unit_key"].ne("")].drop_duplicates("__unit_key", keep="first")
+
+    # Join Top Sub -> Unit SN via __tc_key
+    tc_to_unit = mp_sub.drop_duplicates("__tc_key", keep="first").set_index("__tc_key")["__unit_key"]
+    ts_clean = ts_clean.copy()
+    ts_clean["__tc_key"] = ts_clean[topsub_sn_col].map(normalize_component_sn)
+    ts_clean["__unit_key"] = ts_clean["__tc_key"].map(tc_to_unit)
+    ts_mapped = ts_clean[ts_clean["__unit_key"].notna() & ts_clean["__unit_key"].astype(str).ne("")].copy()
+    ts_mapped = ts_mapped.drop_duplicates("__unit_key", keep="last").reset_index(drop=True)
+
+    fatp_clean = fatp_clean.copy()
+    fatp_clean["__unit_key"] = fatp_clean[fatp_sn_col].map(_norm_key)
+    fatp_clean = fatp_clean[fatp_clean["__unit_key"].ne("")].drop_duplicates("__unit_key", keep="last").reset_index(drop=True)
+
+    paired_keys_set = set(ts_mapped["__unit_key"]) & set(fatp_clean["__unit_key"])
+    # Preserve FATP order for aligned paired units
+    fatp_paired = fatp_clean[fatp_clean["__unit_key"].isin(paired_keys_set)].copy().reset_index(drop=True)
+    ordered_keys = fatp_paired["__unit_key"].tolist()
+
+    ts_by_unit = ts_mapped.set_index("__unit_key")
+    ts_paired = ts_by_unit.reindex(ordered_keys).reset_index()
+
+    # Attach Mapping List metadata columns onto fatp_paired & ts_paired
+    mp_by_unit = mp_sub.set_index("__unit_key")
+    append_map_cols = [c for c in meta_cols if c not in fatp_paired.columns]
+    if append_map_cols:
+        map_meta = mp_by_unit[append_map_cols].reindex(ordered_keys).reset_index(drop=True)
+        fatp_paired = pd.concat([fatp_paired, map_meta], axis=1)
+    ts_map_cols = [c for c in meta_cols if c not in ts_paired.columns]
+    if ts_map_cols:
+        ts_meta = mp_by_unit[ts_map_cols].reindex(ordered_keys).reset_index(drop=True)
+        ts_paired = pd.concat([ts_paired, ts_meta], axis=1)
+
+    bm_added_cols: list[str] = []
+    if bm_df is not None and not bm_df.empty:
+        fatp_paired, bm_info = map_build_matrix(fatp_paired, bm_df, bm_config_col=bm_config_col)
+        bm_added_cols = list(bm_info["bm_columns"])
+        # Copy BM columns to ts_paired aligned by row position
+        for col in bm_added_cols:
+            if col not in ts_paired.columns:
+                ts_paired[col] = fatp_paired[col].to_numpy()
+
+    return {
+        "topsub_paired": ts_paired,
+        "fatp_paired": fatp_paired,
+        "paired_sns": ordered_keys,
+        "mapping_columns": append_map_cols,
+        "bm_columns": bm_added_cols,
+        "summary": {
+            "topsub_rows": len(ts_clean),
+            "fatp_rows": len(fatp_clean),
+            "paired_units": len(ordered_keys),
+        },
     }
 
 
@@ -1025,6 +1354,12 @@ def _boxplot_with_compatible_labels(ax, distributions, positions, labels, **kwar
     return ax.boxplot(distributions, positions=positions, **{label_keyword: labels}, **kwargs)
 
 
+def _apply_stretch_size(fig_w: float, fig_h: float, stretch_x: float = 1.0, stretch_y: float = 1.0) -> tuple[float, float]:
+    sx = max(0.5, min(3.0, float(stretch_x or 1.0)))
+    sy = max(0.5, min(3.0, float(stretch_y or 1.0)))
+    return min(36.0, max(6.0, fig_w * sx)), min(24.0, max(4.0, fig_h * sy))
+
+
 def render_facet_chart(
     data,
     columns,
@@ -1042,6 +1377,8 @@ def render_facet_chart(
     spec_ranges=None,
     spec_mode="Single Spec",
     lang: str = DEFAULT_LANGUAGE,
+    stretch_x: float = 1.0,
+    stretch_y: float = 1.0,
 ):
     """Render high-clarity Vendor x Breakdown faceted Multi-Line Trend Chart."""
     configure_matplotlib_fonts(lang)
@@ -1063,8 +1400,9 @@ def render_facet_chart(
     failed = compute_row_fail_mask(values, columns, specs=specs)
 
     n_rows, n_cols_grid = len(facets), len(vendors)
-    fig_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
-    fig_h = min(12.5, max(6.4, 3.6 * n_rows + 1.3))
+    base_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
+    base_h = min(12.5, max(6.4, 3.6 * n_rows + 1.3))
+    fig_w, fig_h = _apply_stretch_size(base_w, base_h, stretch_x, stretch_y)
     fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
     if figure is not None:
         fig.set_size_inches(fig_w, fig_h)
@@ -1160,6 +1498,8 @@ def render_boxplot_facets(
     lsl=None,
     target=None,
     lang: str = DEFAULT_LANGUAGE,
+    stretch_x: float = 1.0,
+    stretch_y: float = 1.0,
 ):
     """Render Box Plot as one crisp panel per Vendor × Breakdown pair."""
     configure_matplotlib_fonts(lang)
@@ -1183,8 +1523,9 @@ def render_boxplot_facets(
     specs = spec_limits_for_columns(columns, spec_mode, usl, target, lsl, spec_ranges)
 
     n_rows, n_cols_grid = len(facets), len(vendors)
-    fig_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
-    fig_h = min(12.5, max(6.4, 3.8 * n_rows + 1.3))
+    base_w = min(17.5, max(11.5, 5.2 * n_cols_grid + (1.4 if len(columns) > 40 else 0.0)))
+    base_h = min(12.5, max(6.4, 3.8 * n_rows + 1.3))
+    fig_w, fig_h = _apply_stretch_size(base_w, base_h, stretch_x, stretch_y)
     fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
     if figure is not None:
         fig.set_size_inches(fig_w, fig_h)
@@ -1254,6 +1595,8 @@ def render_chart(
     spec_ranges=None,
     spec_mode="Single Spec",
     lang: str = DEFAULT_LANGUAGE,
+    stretch_x: float = 1.0,
+    stretch_y: float = 1.0,
 ):
     """Render any of the 7 engineering chart types with crisp styling and clear specs."""
     configure_matplotlib_fonts(lang)
@@ -1264,8 +1607,9 @@ def render_chart(
     specs = spec_limits_for_columns(columns, spec_mode, usl, target, lsl, spec_ranges)
     failed = compute_row_fail_mask(values, columns, specs=specs)
 
-    fig_w = min(18.0, max(12.5, 11.5 + (len(columns) * 0.08 if len(columns) > 30 else 0)))
-    fig_h = 7.2
+    base_w = min(18.0, max(12.5, 11.5 + (len(columns) * 0.08 if len(columns) > 30 else 0)))
+    base_h = 7.2
+    fig_w, fig_h = _apply_stretch_size(base_w, base_h, stretch_x, stretch_y)
     fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
     if figure is not None:
         fig.set_size_inches(fig_w, fig_h)
@@ -1482,6 +1826,304 @@ def export_engineering_charts(
     return path
 
 
+def render_topsub_fatp_boxplot(
+    topsub_df: pd.DataFrame,
+    fatp_df: pd.DataFrame,
+    paired_points: list[tuple[str, str, str]],
+    *,
+    specs=None,
+    usl=None,
+    target=None,
+    lsl=None,
+    spec_mode: str = "Single Spec",
+    figure=None,
+    lang: str = DEFAULT_LANGUAGE,
+    stretch_x: float = 1.0,
+    stretch_y: float = 1.0,
+    subtitle: str = "",
+):
+    """Render paired Box Plot comparing Top Sub vs FATP Fleet with connected Mean lines & top Mean strip."""
+    configure_matplotlib_fonts(lang)
+    if not paired_points:
+        raise ValueError("Select at least one paired measurement point.")
+
+    labels = [lbl for lbl, _ts, _fatp in paired_points]
+    ts_cols = [ts for _lbl, ts, _fatp in paired_points]
+    fatp_cols = [fc for _lbl, _ts, fc in paired_points]
+
+    ts_vals = topsub_df[ts_cols].apply(pd.to_numeric, errors="coerce")
+    fatp_vals = fatp_df[fatp_cols].apply(pd.to_numeric, errors="coerce")
+    specs_resolved = specs if specs is not None else spec_limits_for_columns(labels, spec_mode, usl, target, lsl, None)
+
+    n = len(labels)
+    base_w = min(22.0, max(13.0, 0.42 * n + 4.5))
+    base_h = 7.8
+    fig_w, fig_h = _apply_stretch_size(base_w, base_h, stretch_x, stretch_y)
+    fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+    if figure is not None:
+        fig.set_size_inches(fig_w, fig_h)
+    fig.clear()
+    fig.patch.set_facecolor("#ffffff")
+
+    ax = fig.add_subplot(111)
+    ax.set_facecolor("#fbfdff")
+
+    x = np.arange(n, dtype=float)
+    ts_color = "#2563eb"
+    fatp_color = "#dc2626"
+
+    ts_arrays = [ts_vals[c].dropna().to_numpy(dtype=float) for c in ts_cols]
+    fatp_arrays = [fatp_vals[c].dropna().to_numpy(dtype=float) for c in fatp_cols]
+
+    ts_nonempty = [i for i, a in enumerate(ts_arrays) if len(a)]
+    fatp_nonempty = [i for i, a in enumerate(fatp_arrays) if len(a)]
+
+    if ts_nonempty:
+        _boxplot_with_compatible_labels(
+            ax,
+            [ts_arrays[i] for i in ts_nonempty],
+            x[ts_nonempty] - 0.16,
+            ["" for _ in ts_nonempty],
+            widths=0.27,
+            showfliers=True,
+            patch_artist=True,
+            boxprops={"facecolor": "#eff6ff", "edgecolor": ts_color, "linewidth": 0.95},
+            medianprops={"color": ts_color, "linewidth": 1.25},
+            whiskerprops={"color": ts_color, "linewidth": 0.8},
+            capprops={"color": ts_color, "linewidth": 0.8},
+            flierprops={"marker": "o", "markersize": 2.8, "markerfacecolor": ts_color, "markeredgecolor": "none", "alpha": 0.72},
+        )
+    if fatp_nonempty:
+        _boxplot_with_compatible_labels(
+            ax,
+            [fatp_arrays[i] for i in fatp_nonempty],
+            x[fatp_nonempty] + 0.16,
+            ["" for _ in fatp_nonempty],
+            widths=0.27,
+            showfliers=True,
+            patch_artist=True,
+            boxprops={"facecolor": "#fef2f2", "edgecolor": fatp_color, "linewidth": 0.95},
+            medianprops={"color": fatp_color, "linewidth": 1.25},
+            whiskerprops={"color": fatp_color, "linewidth": 0.8},
+            capprops={"color": fatp_color, "linewidth": 0.8},
+            flierprops={"marker": "o", "markersize": 2.8, "markerfacecolor": fatp_color, "markeredgecolor": "none", "alpha": 0.72},
+        )
+
+    # Connected Mean value curves (just like reference chart)
+    ts_means = np.array([float(np.mean(a)) if len(a) else np.nan for a in ts_arrays])
+    fatp_means = np.array([float(np.mean(a)) if len(a) else np.nan for a in fatp_arrays])
+    ax.plot(x - 0.16, ts_means, color=ts_color, linewidth=1.9, marker="o", markersize=3.2, zorder=7, label="Mean (Top Sub)")
+    ax.plot(x + 0.16, fatp_means, color=fatp_color, linewidth=1.9, marker="o", markersize=3.2, zorder=7, label="Mean (FATP Fleet)")
+
+    # Spec lines & tolerance shading
+    _draw_specs(ax, labels, specs_resolved, panel_cols=1, panel_rows=1)
+
+    # Add extra headroom at top for the 2-row Mean value strip
+    y_lo, y_hi = ax.get_ylim()
+    y_span = max(1e-9, y_hi - y_lo)
+    ax.set_ylim(y_lo, y_hi + y_span * 0.16)
+    y_lo, y_hi = ax.get_ylim()
+    y_ts_row = y_hi - (y_hi - y_lo) * 0.045
+    y_fatp_row = y_hi - (y_hi - y_lo) * 0.092
+
+    mean_fs = 6.8 if n <= 40 else max(5.2, 6.8 - (n - 40) * 0.04)
+    step = 1 if n <= 48 else max(2, int(np.ceil(n / 40)))
+    for i in range(0, n, step):
+        if np.isfinite(ts_means[i]):
+            ax.text(x[i], y_ts_row, f"{ts_means[i]:.2f}", color=ts_color, fontsize=mean_fs, ha="center", va="center", fontweight="bold")
+        if np.isfinite(fatp_means[i]):
+            ax.text(x[i], y_fatp_row, f"{fatp_means[i]:.2f}", color=fatp_color, fontsize=mean_fs, ha="center", va="center", fontweight="bold")
+    ax.text(n - 0.3, y_ts_row, "  Mean(Top Sub)", color=ts_color, fontsize=mean_fs + 0.5, ha="left", va="center", fontweight="bold")
+    ax.text(n - 0.3, y_fatp_row, "  Mean(FATP)", color=fatp_color, fontsize=mean_fs + 0.5, ha="left", va="center", fontweight="bold")
+
+    ax.set_xlim(-0.7, n + max(1.8, n * 0.08))
+    _apply_smart_xticks(ax, labels, specs_resolved, rotation=60)
+    ax.set_xlabel(tr("axis_meas_point", lang), fontsize=9.5, color="#334155")
+    ax.set_ylabel(tr("axis_meas_value", lang), fontsize=9.5, color="#334155")
+
+    box_ts_patch = mpatches.Patch(facecolor="#eff6ff", edgecolor=ts_color, label=f"Top Sub (n={len(topsub_df)})")
+    box_fatp_patch = mpatches.Patch(facecolor="#fef2f2", edgecolor=fatp_color, label=f"FATP Fleet (n={len(fatp_df)})")
+    handles, leg_labels = ax.get_legend_handles_labels()
+    handles = [box_ts_patch, box_fatp_patch, *handles]
+    leg_labels = [box_ts_patch.get_label(), box_fatp_patch.get_label(), *leg_labels]
+    ax.legend(handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=8.5)
+
+    title_txt = tr("ts_chart_boxplot", lang)
+    if subtitle:
+        title_txt = f"{title_txt} — {subtitle}"
+    ax.set_title(title_txt, fontsize=12.5, fontweight="bold", color="#0f172a", pad=12)
+    ax.grid(True, alpha=0.25, linewidth=0.6)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.tight_layout()
+    return fig
+
+
+def render_topsub_fatp_fail_lines(
+    topsub_df: pd.DataFrame,
+    fatp_df: pd.DataFrame,
+    paired_points: list[tuple[str, str, str]],
+    fail_sns: list[str],
+    *,
+    specs=None,
+    usl=None,
+    target=None,
+    lsl=None,
+    spec_mode: str = "Single Spec",
+    figure=None,
+    lang: str = DEFAULT_LANGUAGE,
+    stretch_x: float = 1.0,
+    stretch_y: float = 1.0,
+):
+    """Render side-by-side trajectory panels for Fail SNs comparing Top Sub (red) vs FATP Fleet (blue)."""
+    configure_matplotlib_fonts(lang)
+    if not paired_points:
+        raise ValueError("Select at least one paired measurement point.")
+
+    labels = [lbl for lbl, _ts, _fatp in paired_points]
+    ts_cols = [ts for _lbl, ts, _fatp in paired_points]
+    fatp_cols = [fc for _lbl, _ts, fc in paired_points]
+    specs_resolved = specs if specs is not None else spec_limits_for_columns(labels, spec_mode, usl, target, lsl, None)
+
+    unique_sns = list(dict.fromkeys(_norm_key(s) for s in fail_sns if _norm_key(s)))
+    if not unique_sns:
+        fig_w, fig_h = _apply_stretch_size(12.0, 6.2, stretch_x, stretch_y)
+        fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+        if figure is not None:
+            fig.set_size_inches(fig_w, fig_h)
+        fig.clear()
+        fig.patch.set_facecolor("#ffffff")
+        ax = fig.add_subplot(111)
+        ax.text(0.5, 0.5, tr("ts_no_fail_units", lang), ha="center", va="center", fontsize=12, color="#64748b", transform=ax.transAxes)
+        ax.set_axis_off()
+        return fig
+
+    ts_by_key = topsub_df.copy()
+    ts_by_key["__k"] = ts_by_key["__unit_key"].map(_norm_key) if "__unit_key" in ts_by_key else ts_by_key.iloc[:, 0].map(_norm_key)
+    ts_by_key = ts_by_key.drop_duplicates("__k", keep="last").set_index("__k")
+
+    fatp_by_key = fatp_df.copy()
+    fatp_by_key["__k"] = fatp_by_key["__unit_key"].map(_norm_key) if "__unit_key" in fatp_by_key else fatp_by_key.iloc[:, 0].map(_norm_key)
+    fatp_by_key = fatp_by_key.drop_duplicates("__k", keep="last").set_index("__k")
+
+    shown_sns = unique_sns[:12]
+    n_panels = len(shown_sns)
+    n_cols_grid = min(3, n_panels) if n_panels > 2 else n_panels
+    n_rows = int(np.ceil(n_panels / n_cols_grid))
+
+    base_w = min(22.0, max(12.0, 5.8 * n_cols_grid))
+    base_h = min(15.0, max(6.2, 4.4 * n_rows + 1.1))
+    fig_w, fig_h = _apply_stretch_size(base_w, base_h, stretch_x, stretch_y)
+    fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
+    if figure is not None:
+        fig.set_size_inches(fig_w, fig_h)
+    fig.clear()
+    fig.patch.set_facecolor("#ffffff")
+
+    ts_numeric = ts_by_key.reindex(shown_sns)[ts_cols].apply(pd.to_numeric, errors="coerce")
+    fatp_numeric = fatp_by_key.reindex(shown_sns)[fatp_cols].apply(pd.to_numeric, errors="coerce")
+    combined = pd.concat([ts_numeric.reset_index(drop=True), fatp_numeric.reset_index(drop=True)], axis=1)
+    global_ylim = _compute_global_ylim(combined, specs_resolved)
+
+    axes = fig.subplots(n_rows, n_cols_grid, squeeze=False, sharex=True, sharey=True)
+    x = np.arange(len(labels))
+    fatp_color = "#2563eb"
+    ts_color = "#dc2626"
+
+    for idx_panel, sn_key in enumerate(shown_sns):
+        r, c = divmod(idx_panel, n_cols_grid)
+        ax = axes[r, c]
+        ax.set_facecolor("#fbfdff")
+
+        if sn_key in fatp_numeric.index:
+            y_fatp = fatp_numeric.loc[sn_key].to_numpy(dtype=float)
+            ax.plot(x, y_fatp, color=fatp_color, linewidth=1.8, label="FATP Fleet" if idx_panel == 0 else "_nolegend_", zorder=4)
+        if sn_key in ts_numeric.index:
+            y_ts = ts_numeric.loc[sn_key].to_numpy(dtype=float)
+            ax.plot(x, y_ts, color=ts_color, linewidth=1.8, label="Top Sub" if idx_panel == 0 else "_nolegend_", zorder=4)
+
+        _draw_specs(ax, labels, specs_resolved, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
+        ax.set_title(f"SN: {sn_key}", fontsize=9.8, fontweight="bold", color="#0f172a", pad=7,
+                     bbox=dict(boxstyle="round,pad=0.25", facecolor="#f1f5f9", edgecolor="#cbd5e1", linewidth=0.7))
+        ax.grid(True, alpha=0.25, linewidth=0.6)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        if c == 0:
+            ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color="#334155")
+        if r == n_rows - 1:
+            _apply_smart_xticks(ax, labels, specs_resolved, rotation=70)
+            ax.set_xlabel(tr("axis_meas_point", lang), fontsize=8.5, color="#334155")
+
+    # Hide unused trailing subplot slots
+    for idx_extra in range(n_panels, n_rows * n_cols_grid):
+        r, c = divmod(idx_extra, n_cols_grid)
+        axes[r, c].set_visible(False)
+
+    fig.suptitle(tr("ts_chart_fail_lines", lang), fontsize=12.5, fontweight="bold", color="#0f172a", y=0.985)
+    handles, leg_labels = axes[0, 0].get_legend_handles_labels()
+    if handles:
+        fig.legend(handles, leg_labels, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=min(5, len(handles)),
+                   frameon=True, facecolor="#ffffff", edgecolor="#e2e8f0", fontsize=8.5)
+    fig.tight_layout(rect=(0.01, 0.01, 0.99, 0.925))
+    return fig
+
+
+def _style_pdf_table(ax, df: pd.DataFrame, bbox: list[float], *, col_widths: list[float] | None = None, highlight_fail: bool = True):
+    """Render a crisp publication-grade Matplotlib table inside bbox."""
+    shown = df.fillna("").astype(str)
+    tbl = ax.table(
+        cellText=shown.values,
+        colLabels=[str(c) for c in shown.columns],
+        colWidths=col_widths,
+        loc="upper left",
+        bbox=bbox,
+        cellLoc="center",
+    )
+    tbl.auto_set_font_size(False)
+    n_cols = len(shown.columns)
+    font_sz = 8.5 if n_cols <= 8 else max(6.8, 8.5 - (n_cols - 8) * 0.25)
+    tbl.set_fontsize(font_sz)
+
+    for (row, col), cell in tbl.get_celld().items():
+        cell.set_edgecolor("#cbd5e1")
+        cell.set_linewidth(0.55)
+        if row == 0:
+            cell.set_facecolor("#1e3a8a")
+            cell.set_text_props(color="#ffffff", fontweight="bold", fontsize=font_sz)
+        else:
+            cell.set_facecolor("#f8fafc" if row % 2 == 1 else "#ffffff")
+            col_name = str(shown.columns[col])
+            cell_txt = cell.get_text().get_text()
+            is_bad = False
+            if highlight_fail and "Fail" in col_name and "%" not in col_name:
+                try:
+                    is_bad = float(cell_txt.replace(",", "")) > 0
+                except ValueError:
+                    is_bad = False
+            cell.set_text_props(color="#dc2626" if is_bad else "#1e293b", fontweight="bold" if is_bad else "normal")
+            if col == 0 or col_name in {"Measurement Point", "Vendor", "Breakdown", "Fail SN", "Fail position"}:
+                cell._loc = "left"
+    return tbl
+
+
+def _add_pdf_chrome(fig, title: str, subtitle: str, page_num: int, total_pages: int):
+    """Draw consistent executive header banner and page footer on a PDF report page."""
+    ax_bg = fig.add_axes([0, 0, 1, 1], zorder=-1)
+    ax_bg.axis("off")
+    # Top navy banner
+    ax_bg.add_patch(mpatches.Rectangle((0, 0.915), 1.0, 0.085, transform=ax_bg.transAxes, facecolor="#0f172a", edgecolor="none"))
+    ax_bg.add_patch(mpatches.Rectangle((0, 0.912), 1.0, 0.004, transform=ax_bg.transAxes, facecolor="#2563eb", edgecolor="none"))
+    ax_bg.text(0.025, 0.962, title, transform=ax_bg.transAxes, color="#ffffff", fontsize=14, fontweight="bold", va="center")
+    ax_bg.text(0.025, 0.931, subtitle, transform=ax_bg.transAxes, color="#93c5fd", fontsize=9, va="center")
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    ax_bg.text(0.975, 0.950, f"{APP_NAME} {APP_VERSION_TAG}  ·  {timestamp}", transform=ax_bg.transAxes,
+               color="#cbd5e1", fontsize=8.5, ha="right", va="center")
+    # Footer
+    ax_bg.plot([0.025, 0.975], [0.042, 0.042], color="#e2e8f0", linewidth=0.8, transform=ax_bg.transAxes)
+    ax_bg.text(0.025, 0.023, f"{APP_DISPLAY_TITLE} — {APP_AUTHOR}", transform=ax_bg.transAxes, color="#64748b", fontsize=8, va="center")
+    ax_bg.text(0.975, 0.023, f"Page {page_num} / {total_pages}", transform=ax_bg.transAxes, color="#475569", fontsize=8, fontweight="bold", ha="right", va="center")
+
+
 def export_pdf_report(
     output_path,
     figures,
@@ -1494,56 +2136,325 @@ def export_pdf_report(
     include_summary=True,
     include_stats=True,
     include_failures=True,
+    lang: str = DEFAULT_LANGUAGE,
 ):
-    configure_matplotlib_fonts()
+    """Export a clean, paginated A4 landscape executive PDF report with unified fonts & KPIs."""
+    configure_matplotlib_fonts(lang)
     path = Path(output_path).with_suffix(".pdf")
     path.parent.mkdir(parents=True, exist_ok=True)
     chart_items = list(figures.items()) if isinstance(figures, dict) else [("Chart", figures)]
+
+    # Pre-plan pages so Page X / N is exact
+    pages: list[tuple[str, object]] = []
+    if include_stats or (include_summary and summary is not None and not summary.empty):
+        sum_df = _round_frame(summary) if (include_summary and summary is not None and not summary.empty) else pd.DataFrame()
+        pages.append(("exec_summary", sum_df.iloc[:15] if not sum_df.empty else sum_df))
+        for start in range(15, len(sum_df), 22):
+            pages.append(("summary_cont", sum_df.iloc[start:start + 22]))
+
+    if include_charts:
+        for chart_name, fig_obj in chart_items:
+            pages.append(("chart", (chart_name, fig_obj)))
+
+    if include_stats and stats is not None and not stats.empty:
+        st_df = _round_frame(stats)
+        for start in range(0, len(st_df), 20):
+            pages.append(("stats_table", st_df.iloc[start:start + 20]))
+
+    if include_failures and failures is not None and not failures.empty:
+        fl_df = _round_frame(failures)
+        for start in range(0, len(fl_df), 22):
+            pages.append(("fail_table", fl_df.iloc[start:start + 22]))
+
+    if not pages:
+        pages.append(("exec_summary", pd.DataFrame()))
+
+    total_pages = len(pages)
     with PdfPages(path) as pdf:
-        if include_charts:
-            for _chart_name, figure in chart_items:
-                # Never mutate the in-app figure title permanently
-                pdf.savefig(figure, dpi=220, bbox_inches="tight", facecolor="#ffffff")
-        if include_summary or include_stats or (include_failures and failures is not None and not failures.empty):
-            figure, ax = plt.subplots(figsize=(11.7, 8.3))
-            ax.axis("off")
-            ax.set_title(title, fontsize=15, fontweight="bold", color="#0f172a")
-            y = 0.94
-            if include_stats and overall:
-                ax.text(0.02, y, "Engineering Statistics", fontweight="bold", transform=ax.transAxes)
-                y -= 0.03
-                table = pd.DataFrame([
-                    {"Metric": k, "Value": f"{v:.4g}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else ("" if pd.isna(v) else str(v))}
-                    for k, v in overall.items()
-                ])
-                ax.table(
-                    cellText=table.fillna("").astype(str).values,
-                    colLabels=table.columns,
-                    loc="upper left",
-                    bbox=[0.02, y - 0.25, 0.46, 0.24],
-                )
-                y -= 0.29
-            if include_summary and summary is not None and not summary.empty:
-                ax.text(0.02, y, "Vendor Pass / Fail Commonality", fontweight="bold", transform=ax.transAxes)
-                y -= 0.03
-                shown = _round_frame(summary).head(22).fillna("").astype(str)
-                ax.table(
-                    cellText=shown.values,
-                    colLabels=shown.columns,
-                    loc="upper left",
-                    bbox=[0.02, y - 0.35, 0.96, 0.34],
-                )
-                y -= 0.39
-            if include_failures and failures is not None and not failures.empty:
-                ax.text(0.02, y, "Fail SN List", fontweight="bold", transform=ax.transAxes)
-                y -= 0.03
-                shown = _round_frame(failures).head(15).fillna("").astype(str)
-                ax.table(
-                    cellText=shown.values,
-                    colLabels=shown.columns,
-                    loc="upper left",
-                    bbox=[0.02, max(0.02, y - 0.30), 0.96, 0.29],
-                )
-            pdf.savefig(figure, dpi=200, bbox_inches="tight", facecolor="#ffffff")
-            plt.close(figure)
+        for page_idx, (kind, payload) in enumerate(pages, start=1):
+            fig = Figure(figsize=(11.69, 8.27), dpi=160)
+            fig.patch.set_facecolor("#ffffff")
+
+            if kind == "exec_summary":
+                _add_pdf_chrome(fig, title, "Executive Summary & Vendor Pass/Fail Commonality", page_idx, total_pages)
+                ax = fig.add_axes([0.025, 0.06, 0.95, 0.83])
+                ax.axis("off")
+                y_cur = 0.96
+
+                # 6 KPI Summary Cards
+                if overall:
+                    cnt = overall.get("Count", 0)
+                    passed = overall.get("Pass", 0)
+                    failed = overall.get("Fail", 0)
+                    yld = overall.get("Yield %", np.nan)
+                    mean_v = overall.get("Mean", np.nan)
+                    sd_v = overall.get("Std Dev", np.nan)
+                    cpk_v = overall.get("Cpk", np.nan)
+                    ppk_v = overall.get("Ppk", np.nan)
+                    kpis = [
+                        ("Total Points", f"{int(cnt):,}" if pd.notna(cnt) else "—", "#1e3a8a", "#eff6ff"),
+                        ("Pass", f"{int(passed):,}" if pd.notna(passed) else "—", "#15803d", "#f0fdf4"),
+                        ("Fail", f"{int(failed):,}" if pd.notna(failed) else "—", "#dc2626" if (pd.notna(failed) and failed > 0) else "#334155", "#fef2f2" if (pd.notna(failed) and failed > 0) else "#f8fafc"),
+                        ("Yield %", f"{yld:.2f}%" if pd.notna(yld) and np.isfinite(yld) else "N/A", "#1d4ed8", "#eff6ff"),
+                        ("Mean / SD", f"{mean_v:.4g} ± {sd_v:.3g}" if pd.notna(mean_v) and pd.notna(sd_v) else "—", "#0f172a", "#f8fafc"),
+                        ("Cpk / Ppk", f"{cpk_v:.2f} / {ppk_v:.2f}" if pd.notna(cpk_v) and pd.notna(ppk_v) else "N/A", "#0f172a", "#f8fafc"),
+                    ]
+                    card_w = 0.155
+                    gap = (1.0 - 6 * card_w) / 5.0
+                    for k_i, (k_lbl, k_val, fg, bg) in enumerate(kpis):
+                        cx = k_i * (card_w + gap)
+                        card = mpatches.FancyBboxPatch(
+                            (cx, y_cur - 0.145), card_w, 0.135,
+                            boxstyle="round,pad=0.008,rounding_size=0.014",
+                            facecolor=bg, edgecolor="#cbd5e1", linewidth=0.9,
+                            transform=ax.transAxes,
+                        )
+                        ax.add_patch(card)
+                        ax.text(cx + card_w / 2, y_cur - 0.042, k_lbl, transform=ax.transAxes, ha="center", va="center", fontsize=8.5, color="#475569", fontweight="bold")
+                        ax.text(cx + card_w / 2, y_cur - 0.102, k_val, transform=ax.transAxes, ha="center", va="center", fontsize=12.5, color=fg, fontweight="bold")
+                    y_cur -= 0.19
+
+                if isinstance(payload, pd.DataFrame) and not payload.empty:
+                    ax.text(0.0, y_cur, "Vendor Pass / Fail Commonality", transform=ax.transAxes, fontsize=11, fontweight="bold", color="#0f172a")
+                    row_h = min(0.045, (y_cur - 0.04) / max(2, len(payload) + 1))
+                    tbl_h = min(y_cur - 0.04, (len(payload) + 1.2) * row_h)
+                    _style_pdf_table(ax, payload, [0.0, y_cur - 0.025 - tbl_h, 1.0, tbl_h])
+
+            elif kind == "summary_cont":
+                _add_pdf_chrome(fig, title, "Vendor Pass / Fail Commonality (continued)", page_idx, total_pages)
+                ax = fig.add_axes([0.025, 0.06, 0.95, 0.83])
+                ax.axis("off")
+                tbl_h = min(0.92, (len(payload) + 1.2) * 0.038)
+                _style_pdf_table(ax, payload, [0.0, 0.96 - tbl_h, 1.0, tbl_h])
+
+            elif kind == "chart":
+                chart_name, source_fig = payload
+                _add_pdf_chrome(fig, title, f"Chart — {chart_name}", page_idx, total_pages)
+                buf = BytesIO()
+                source_fig.savefig(buf, format="png", dpi=220, bbox_inches="tight", facecolor="#ffffff")
+                buf.seek(0)
+                img_arr = plt.imread(buf, format="png")
+                ax = fig.add_axes([0.025, 0.06, 0.95, 0.83])
+                ax.imshow(img_arr, aspect="equal")
+                ax.axis("off")
+
+            elif kind == "stats_table":
+                _add_pdf_chrome(fig, title, "Engineering Statistics by Measurement Point", page_idx, total_pages)
+                ax = fig.add_axes([0.025, 0.06, 0.95, 0.83])
+                ax.axis("off")
+                keep_cols = [c for c in ["Measurement Point", "Count", "Mean", "Std Dev", "Min", "Max", "USL", "LSL", "Cpk", "Ppk", "Pass", "Fail", "Yield %"] if c in payload.columns]
+                sub = payload[keep_cols] if keep_cols else payload
+                tbl_h = min(0.92, (len(sub) + 1.2) * 0.039)
+                _style_pdf_table(ax, sub, [0.0, 0.96 - tbl_h, 1.0, tbl_h])
+
+            elif kind == "fail_table":
+                _add_pdf_chrome(fig, title, "Out-of-Spec / Fail SN List", page_idx, total_pages)
+                ax = fig.add_axes([0.025, 0.06, 0.95, 0.83])
+                ax.axis("off")
+                tbl_h = min(0.92, (len(payload) + 1.2) * 0.038)
+                _style_pdf_table(ax, payload, [0.0, 0.96 - tbl_h, 1.0, tbl_h], highlight_fail=False)
+
+            pdf.savefig(fig, dpi=200, facecolor="#ffffff")
+            plt.close(fig)
+    return path
+
+
+def _add_pptx_native_table(slide, df: pd.DataFrame, x: float, y: float, w: float, max_h: float):
+    """Add a clean editable native PowerPoint table formatted for quick copy-pasting."""
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    shown = df.fillna("").astype(str)
+    n_rows = len(shown) + 1
+    n_cols = len(shown.columns)
+    row_h = min(0.42, max_h / max(2, n_rows))
+    shape = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(row_h * n_rows))
+    table = shape.table
+
+    for c_idx, col_name in enumerate(shown.columns):
+        cell = table.cell(0, c_idx)
+        cell.fill.solid()
+        cell.fill.fore_color.rgb = RGBColor(30, 58, 138)
+        p = cell.text_frame.paragraphs[0]
+        p.text = str(col_name)
+        p.font.bold = True
+        p.font.size = Pt(11 if n_cols <= 8 else 9.5)
+        p.font.color.rgb = RGBColor(255, 255, 255)
+        p.alignment = PP_ALIGN.CENTER
+
+    for r_idx, row_vals in enumerate(shown.itertuples(index=False, name=None), start=1):
+        bg = RGBColor(248, 250, 252) if r_idx % 2 == 1 else RGBColor(255, 255, 255)
+        for c_idx, val in enumerate(row_vals):
+            cell = table.cell(r_idx, c_idx)
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = bg
+            p = cell.text_frame.paragraphs[0]
+            p.text = str(val)
+            p.font.size = Pt(10.5 if n_cols <= 8 else 9)
+            col_name = str(shown.columns[c_idx])
+            is_bad = False
+            if "Fail" in col_name and "%" not in col_name:
+                try:
+                    is_bad = float(str(val).replace(",", "")) > 0
+                except ValueError:
+                    is_bad = False
+            p.font.bold = is_bad
+            p.font.color.rgb = RGBColor(220, 38, 38) if is_bad else RGBColor(30, 41, 59)
+            p.alignment = PP_ALIGN.LEFT if c_idx == 0 else PP_ALIGN.CENTER
+    return shape
+
+
+def export_pptx_report(
+    output_path,
+    figures,
+    summary,
+    overall,
+    title=f"{APP_DISPLAY_TITLE} Report",
+    stats=None,
+    failures=None,
+    include_charts=True,
+    include_summary=True,
+    include_stats=True,
+    include_failures=True,
+):
+    """Export charts and editable native tables (Vendor Commonality, Fail SN, Stats) to PowerPoint (.pptx)."""
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    path = Path(output_path).with_suffix(".pptx")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank = prs.slide_layouts[6]
+
+    def add_header(slide, heading: str, sub: str = ""):
+        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(13.333), Inches(0.75))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = RGBColor(15, 23, 42)
+        bar.line.fill.background()
+        tb = slide.shapes.add_textbox(Inches(0.45), Inches(0.12), Inches(9.5), Inches(0.5))
+        p = tb.text_frame.paragraphs[0]
+        p.text = heading
+        p.font.size = Pt(20)
+        p.font.bold = True
+        p.font.color.rgb = RGBColor(255, 255, 255)
+        if sub:
+            sb = slide.shapes.add_textbox(Inches(9.5), Inches(0.22), Inches(3.4), Inches(0.35))
+            sp = sb.text_frame.paragraphs[0]
+            sp.text = sub
+            sp.alignment = PP_ALIGN.RIGHT
+            sp.font.size = Pt(11)
+            sp.font.color.rgb = RGBColor(147, 197, 253)
+
+    # Slide 1: Cover + Overall KPIs
+    cover = prs.slides.add_slide(blank)
+    cover.background.fill.solid()
+    cover.background.fill.fore_color.rgb = RGBColor(248, 250, 252)
+    top_band = cover.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, Inches(13.333), Inches(2.2))
+    top_band.fill.solid()
+    top_band.fill.fore_color.rgb = RGBColor(15, 23, 42)
+    top_band.line.fill.background()
+
+    tb_title = cover.shapes.add_textbox(Inches(0.7), Inches(0.55), Inches(11.9), Inches(0.75))
+    p = tb_title.text_frame.paragraphs[0]
+    p.text = title
+    p.font.size = Pt(30)
+    p.font.bold = True
+    p.font.color.rgb = RGBColor(255, 255, 255)
+
+    tb_sub = cover.shapes.add_textbox(Inches(0.7), Inches(1.35), Inches(11.9), Inches(0.45))
+    ps = tb_sub.text_frame.paragraphs[0]
+    ps.text = f"{APP_DISPLAY_TITLE}  ·  {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    ps.font.size = Pt(15)
+    ps.font.color.rgb = RGBColor(147, 197, 253)
+
+    if overall:
+        cnt = overall.get("Count", 0)
+        passed = overall.get("Pass", 0)
+        failed = overall.get("Fail", 0)
+        yld = overall.get("Yield %", np.nan)
+        mean_v = overall.get("Mean", np.nan)
+        sd_v = overall.get("Std Dev", np.nan)
+        cards = [
+            ("Total Points", f"{int(cnt):,}" if pd.notna(cnt) else "—", RGBColor(30, 58, 138)),
+            ("Pass", f"{int(passed):,}" if pd.notna(passed) else "—", RGBColor(21, 128, 61)),
+            ("Fail", f"{int(failed):,}" if pd.notna(failed) else "—", RGBColor(220, 38, 38) if (pd.notna(failed) and failed > 0) else RGBColor(51, 65, 85)),
+            ("Yield %", f"{yld:.2f}%" if pd.notna(yld) and np.isfinite(yld) else "N/A", RGBColor(29, 78, 216)),
+            ("Mean", f"{mean_v:.4g}" if pd.notna(mean_v) else "—", RGBColor(15, 23, 42)),
+            ("Std Dev", f"{sd_v:.4g}" if pd.notna(sd_v) else "—", RGBColor(15, 23, 42)),
+        ]
+        cw = 1.9
+        gap = 0.14
+        start_x = 0.6
+        for idx, (lbl, val, fg) in enumerate(cards):
+            cx = start_x + idx * (cw + gap)
+            card = cover.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(2.9), Inches(cw), Inches(1.6))
+            card.fill.solid()
+            card.fill.fore_color.rgb = RGBColor(255, 255, 255)
+            card.line.color.rgb = RGBColor(203, 213, 225)
+            tf = card.text_frame
+            tf.word_wrap = True
+            p1 = tf.paragraphs[0]
+            p1.text = lbl
+            p1.alignment = PP_ALIGN.CENTER
+            p1.font.size = Pt(13)
+            p1.font.bold = True
+            p1.font.color.rgb = RGBColor(100, 116, 139)
+            p2 = tf.add_paragraph()
+            p2.text = val
+            p2.alignment = PP_ALIGN.CENTER
+            p2.font.size = Pt(24)
+            p2.font.bold = True
+            p2.font.color.rgb = fg
+
+    # Chart slides (220 DPI, aspect-ratio preserved)
+    if include_charts:
+        items = list(figures.items()) if isinstance(figures, dict) else [("Chart", figures)]
+        for chart_name, fig_obj in items:
+            slide = prs.slides.add_slide(blank)
+            add_header(slide, str(chart_name), APP_DISPLAY_TITLE)
+            buf = BytesIO()
+            fig_obj.savefig(buf, format="png", dpi=220, bbox_inches="tight", facecolor="#ffffff")
+            buf.seek(0)
+            with PILImage.open(buf) as pil_img:
+                iw, ih = pil_img.size
+            buf.seek(0)
+            box_w, box_h = 12.4, 6.2
+            scale = min(box_w / max(1, iw), box_h / max(1, ih))
+            draw_w, draw_h = iw * scale, ih * scale
+            x_pos = 0.46 + (box_w - draw_w) / 2.0
+            y_pos = 0.95 + (box_h - draw_h) / 2.0
+            slide.shapes.add_picture(buf, Inches(x_pos), Inches(y_pos), width=Inches(draw_w), height=Inches(draw_h))
+
+    # Vendor Commonality slides (native editable PowerPoint table!)
+    if include_summary and summary is not None and not summary.empty:
+        rounded_sum = _round_frame(summary)
+        for start in range(0, len(rounded_sum), 14):
+            slide = prs.slides.add_slide(blank)
+            add_header(slide, "Vendor Pass / Fail Commonality", APP_DISPLAY_TITLE)
+            _add_pptx_native_table(slide, rounded_sum.iloc[start:start + 14], 0.5, 1.0, 12.33, 6.0)
+
+    # Fail SN slides (native editable PowerPoint table!)
+    if include_failures and failures is not None and not failures.empty:
+        rounded_fail = _round_frame(failures)
+        for start in range(0, len(rounded_fail), 14):
+            slide = prs.slides.add_slide(blank)
+            add_header(slide, "Fail SN List", APP_DISPLAY_TITLE)
+            _add_pptx_native_table(slide, rounded_fail.iloc[start:start + 14], 0.5, 1.0, 12.33, 6.0)
+
+    # Engineering Stats slides
+    if include_stats and stats is not None and not stats.empty:
+        keep_cols = [c for c in ["Measurement Point", "Count", "Mean", "Std Dev", "Min", "Max", "USL", "LSL", "Cpk", "Pass", "Fail", "Yield %"] if c in stats.columns]
+        st_sub = _round_frame(stats[keep_cols] if keep_cols else stats)
+        for start in range(0, len(st_sub), 14):
+            slide = prs.slides.add_slide(blank)
+            add_header(slide, "Engineering Statistics", APP_DISPLAY_TITLE)
+            _add_pptx_native_table(slide, st_sub.iloc[start:start + 14], 0.4, 1.0, 12.53, 6.0)
+
+    prs.save(path)
     return path

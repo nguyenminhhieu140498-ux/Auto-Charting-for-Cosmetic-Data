@@ -115,6 +115,10 @@ def main() -> int:
         "openpyxl",
         "--hidden-import",
         "rapidfuzz",
+        "--hidden-import",
+        "pptx",
+        "--collect-data",
+        "pptx",
     ]
     for mod in EXCLUDED_MODULES:
         command.extend(["--exclude-module", mod])

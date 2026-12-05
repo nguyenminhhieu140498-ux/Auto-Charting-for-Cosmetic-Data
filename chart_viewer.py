@@ -86,6 +86,8 @@ class ChartPreviewView(QGraphicsView):
         self._fit_mode: bool = True
         self._current_scale: float = 1.0
         self._target_scale: float = 1.0
+        self._stretch_x: float = 1.0
+        self._stretch_y: float = 1.0
         self._zoom_anchor_scene: QPointF | None = None
         self._zoom_anchor_view: QPointF | None = None
 
@@ -155,6 +157,8 @@ class ChartPreviewView(QGraphicsView):
 
     def set_pixmap(self, pixmap: QPixmap, *, animate: bool = True) -> None:
         self._zoom_anim.stop()
+        self._stretch_x = 1.0
+        self._stretch_y = 1.0
         self._scene.clear()
         self._pixmap_item = _SmoothPixmapItem(pixmap)
         self._scene.addItem(self._pixmap_item)
@@ -274,11 +278,18 @@ class ChartPreviewView(QGraphicsView):
     def _apply_animated_scale(self, value) -> None:
         self._set_scale_immediate(float(value))
 
+    def set_preview_stretch(self, sx: float, sy: float) -> None:
+        """Apply instant non-uniform X/Y stretch while dragging sliders."""
+        self._stretch_x = max(0.5, min(3.0, float(sx)))
+        self._stretch_y = max(0.5, min(3.0, float(sy)))
+        if self.has_chart:
+            self._set_scale_immediate(self._current_scale)
+
     def _set_scale_immediate(self, scale: float) -> None:
         scale = max(self.MIN_SCALE, min(self.MAX_SCALE, scale))
         self._current_scale = scale
         self._target_scale = scale
-        self.setTransform(QTransform.fromScale(scale, scale))
+        self.setTransform(QTransform.fromScale(scale * self._stretch_x, scale * self._stretch_y))
         if self._zoom_anchor_scene is not None and self._zoom_anchor_view is not None:
             new_view_pt = self.mapFromScene(self._zoom_anchor_scene)
             delta = new_view_pt - self._zoom_anchor_view.toPoint()

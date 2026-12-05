@@ -1,6 +1,7 @@
 """Raw-cell reader and header auto-detection for Fleet Data - Insight Raw workbooks."""
 from __future__ import annotations
 
+import math
 import pandas as pd
 
 
@@ -26,7 +27,55 @@ def preview_insight_raw_rows(file_path, sheet_name, max_rows: int = 12) -> tuple
     return rows, suggested_row
 
 
-def read_insight_raw_sheet(file_path, sheet_name, header_row=2):
+def _build_insight_column_names(header: list) -> list[str]:
+    column_names = []
+    seen_counts: dict[str, int] = {}
+    for index, value in enumerate(header):
+        if pd.isna(value) or not str(value).strip():
+            base = f"Unnamed: {index}"
+        else:
+            base = str(value).strip()
+        if base in seen_counts:
+            seen_counts[base] += 1
+            column_names.append(f"{base}.{seen_counts[base]}")
+        else:
+            seen_counts[base] = 0
+            column_names.append(base)
+    return column_names
+
+
+def extract_insight_raw_limits(file_path, sheet_name, header_row: int = 2) -> dict[str, dict[str, float]]:
+    """Extract embedded Upper Limit / Lower Limit / Nominal rows below header_row."""
+    raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, nrows=int(header_row) + 10, dtype=object)
+    header_index = int(header_row) - 1
+    if header_index < 0 or header_index >= len(raw.index):
+        return {}
+    column_names = _build_insight_column_names(raw.iloc[header_index].tolist())
+    limits_by_col: dict[str, dict[str, float]] = {}
+
+    for r_idx in range(header_index + 1, min(len(raw.index), header_index + 10)):
+        row = raw.iloc[r_idx]
+        # Limit rows have blank Column C (SerialNumber) and a marker in Column A/B
+        col_c = row.iloc[2] if len(row) > 2 else None
+        if pd.notna(col_c) and str(col_c).strip():
+            continue
+        marker = " ".join(str(v).strip().casefold() for v in row.iloc[:3] if pd.notna(v))
+        if "upper limit" in marker or marker.startswith("usl"):
+            kind = "USL"
+        elif "lower limit" in marker or marker.startswith("lsl"):
+            kind = "LSL"
+        elif "nominal" in marker or "target" in marker:
+            kind = "Target"
+        else:
+            continue
+        for c_idx, col_name in enumerate(column_names):
+            num = pd.to_numeric(row.iloc[c_idx], errors="coerce")
+            if pd.notna(num) and math.isfinite(float(num)):
+                limits_by_col.setdefault(col_name, {})[kind] = float(num)
+    return limits_by_col
+
+
+def read_insight_raw_sheet(file_path, sheet_name, header_row=2, *, return_limits: bool = False):
     """Load cells as objects and use the user-selected 1-based Excel header row."""
     try:
         raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, dtype=object)
@@ -49,19 +98,28 @@ def read_insight_raw_sheet(file_path, sheet_name, header_row=2):
     if all(pd.isna(value) or not str(value).strip() for value in header):
         raise ValueError(f"Insight Raw header row {row_number} is empty.")
 
-    column_names = []
-    seen_counts: dict[str, int] = {}
-    for index, value in enumerate(header):
-        if pd.isna(value) or not str(value).strip():
-            base = f"Unnamed: {index}"
-        else:
-            base = str(value).strip()
-        if base in seen_counts:
-            seen_counts[base] += 1
-            column_names.append(f"{base}.{seen_counts[base]}")
-        else:
-            seen_counts[base] = 0
-            column_names.append(base)
+    column_names = _build_insight_column_names(header)
+
+    limits_by_col: dict[str, dict[str, float]] = {}
+    if return_limits:
+        for r_idx in range(header_index + 1, min(len(raw.index), header_index + 10)):
+            row = raw.iloc[r_idx]
+            col_c = row.iloc[2]
+            if pd.notna(col_c) and str(col_c).strip():
+                continue
+            marker = " ".join(str(v).strip().casefold() for v in row.iloc[:3] if pd.notna(v))
+            if "upper limit" in marker or marker.startswith("usl"):
+                kind = "USL"
+            elif "lower limit" in marker or marker.startswith("lsl"):
+                kind = "LSL"
+            elif "nominal" in marker or "target" in marker:
+                kind = "Target"
+            else:
+                continue
+            for c_idx, col_name in enumerate(column_names):
+                num = pd.to_numeric(row.iloc[c_idx], errors="coerce")
+                if pd.notna(num) and math.isfinite(float(num)):
+                    limits_by_col.setdefault(col_name, {})[kind] = float(num)
 
     # Keep the selected row as column names; remove metadata/blank rows where Column C is empty.
     data = raw.iloc[header_index + 1:].copy()
@@ -69,4 +127,7 @@ def read_insight_raw_sheet(file_path, sheet_name, header_row=2):
     keep = column_c.notna() & column_c.astype(str).str.strip().ne("")
     data = data.loc[keep].copy()
     data.columns = column_names
-    return data.reset_index(drop=True)
+    cleaned = data.reset_index(drop=True)
+    if return_limits:
+        return cleaned, limits_by_col
+    return cleaned
