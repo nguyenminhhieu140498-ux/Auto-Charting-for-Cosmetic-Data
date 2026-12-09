@@ -1,69 +1,62 @@
 # Auto Charting for Cosmetic Data (v2.1.0)
 
-**Auto Charting for Cosmetic Data** is a cross-platform desktop application (macOS & Windows) for cosmetic measurement analysis, unit-to-vendor mapping, Single/Multi-Spec charting, Vendor Pass/Fail commonality summaries, Fail SN drill-down, and Excel/PDF reporting.
+Cross-platform desktop application (macOS and Windows) for cosmetic measurement analysis, unit-to-vendor mapping, specification charts, and report exports.
 
-## Key Features (v2.0.0)
+## Run from source (ZIP or checkout)
 
-- **Multilingual UI & Charts:** Instant live switching between **English**, **中文 (简体)**, and **Tiếng Việt**.
-- **Measurement Data Templates:**
-  - **Fleet Data - PE Format:** Automatic PE header recognition, automatic extraction/skipping of embedded `USL(mm)` / `LSL(mm)` rows, and one-click **Auto-Fill from Sheet Limits**.
-  - **Fleet Data - Insight Raw:** Raw-cell loader with live Excel row preview and automatic `SerialNumber` header-row detection; removes metadata/blank rows using Column C cleanup.
-- **Unit Mapping & Deduplication:** Smart overlap-based SN key auto-detection (e.g., `PAL_SN111` vs `PAL_SN`), optional fuzzy matching (`rapidfuzz`), and duplicate SN policies (`Keep last + NG`, `Keep last`, `Keep first`).
-- **7 Engineering Chart Types:** Multi-Line Trend Chart (faceted by Vendor × Breakdown), Vendor Comparison Chart, Average Trend Chart, Box Plot by Vendor (faceted), Histogram, Scatter Plot, and Control/SPC Chart.
-- **Crystal-Clear Multi-Spec Display:** Stepped tolerance lines with aligned shaded bands and collision-free pill badges for USL, LSL, and Target values — zero overlap, zero font errors, zero clipping.
-- **Smooth High-DPI Chart Preview:** Animated wheel/pinch/button zoom toward cursor, drag-to-pan, **Fit Frame** auto-resize mode, and **100%** view.
-- **Pass/Fail Drill-Down:** Pass units remain as a stable baseline; select one or multiple Fail SNs to overlay only those failing units on the chart.
-- **Accurate Commonality & Exports:** Both Single Spec and Multi Spec drive accurate Vendor Pass/Fail Commonality, Cp/Cpk/Yield statistics, Fail SN list, high-DPI PNG, PDF report, and multi-sheet Excel export.
-
-## Run from Source
+Requires Python **3.10–3.15** and an Internet connection for the first dependency installation. Python 3.12 is recommended. The launcher searches for an installed compatible Python even if the `python3` command points to an unsupported version. It creates/replaces `.venv`, installs dependencies, and starts the app:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pytest -v
-python auto_charting_app.py
+python3 run_app.py
 ```
 
-## Build Installers (macOS & Windows)
+On Windows:
 
-### macOS (`.app` + `.dmg` Installer)
+```powershell
+py -3 run_app.py
+```
+
+If no compatible Python is installed, install Python 3.12 or 3.15 first. Python 3.16 is not currently supported by the PySide6 GUI dependency. Run from the extracted project folder containing `run_app.py`.
+
+## macOS app and DMG
+
+Build on a Mac with Python 3.10–3.15 (Python 3.12 recommended):
 
 ```bash
 ./build_macos.sh
-# or:
-python build_macos_installer.py
 ```
 
-Outputs in `dist/`:
-- `dist/Auto Charting for Cosmetic Data v2.1.0.app`
-- `dist/Auto-Charting-for-Cosmetic-Data-v2.1.0-macOS.dmg`
+The build is native to the builder's CPU architecture. It writes one of:
 
-### Windows (`Setup.exe` + Portable `.zip`)
+- `dist/Auto-Charting-for-Cosmetic-Data-v2.1.0-macOS-arm64.dmg`
+- `dist/Auto-Charting-for-Cosmetic-Data-v2.1.0-macOS-x86_64.dmg`
 
-Run on Windows (install [Inno Setup 6](https://jrsoftware.org/isinfo.php) to compile the Setup `.exe`):
+An Apple Silicon build is for Apple Silicon Macs; an Intel build is for Intel Macs. To distribute to both architectures, build once on each CPU type and give recipients the matching DMG. The DMG contains the self-contained `.app`; recipients do not need Python or pip.
 
-```bat
-build_windows.bat
-```
+### Signing and notarization for distribution
 
-Outputs in `dist/`:
-- `dist\Auto-Charting-for-Cosmetic-Data-v2.1.0-Windows-Setup.exe`
-- `dist\Auto-Charting-for-Cosmetic-Data-v2.1.0-Windows-Portable.zip`
-
-### Automated Release Builds (GitHub Actions)
-
-Tagging and pushing a version (`git tag v2.1.0 && git push origin v2.1.0`) automatically runs tests and builds both the macOS `.dmg` and Windows `Setup.exe` + Portable `.zip` via `.github/workflows/build-installers.yml`.
-
-## Generate PowerPoint User Guide
+For an app downloaded on another Mac to launch without a Gatekeeper warning, sign it with an Apple Developer ID and notarize it. Set these environment variables before building:
 
 ```bash
-python generate_user_guide_ppt.py
+export MACOS_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+export MACOS_NOTARY_PROFILE="your-notarytool-keychain-profile"
+./build_macos.sh
 ```
 
-Creates `Auto_Charting_for_Cosmetic_Data_v2.1.0_User_Guide.pptx`.
+Create and store the notarization credentials in Keychain using Apple's `xcrun notarytool store-credentials` command before the build. Keep the signing certificate and credentials private; do not commit them to the repository or include them in the ZIP. With these variables, the build submits the DMG for notarization and staples the approval ticket.
 
-## Version Management
+Unsigned local builds can trigger Gatekeeper when downloaded. On a Mac where you trust the source, Control-click the app and choose **Open**, then confirm the prompt. For a broadly shared release, use Developer ID signing and notarization rather than asking recipients to disable Gatekeeper.
 
-Update `APP_VERSION` in `version.py` and add an entry to `CHANGELOG.md` before each release. Window titles, footer badges, installers, reports, and the user guide automatically pick up the new version.
+## macOS build environment
+
+The script selects an installed Python 3.12 first (then another supported Python 3.10–3.15), creates an isolated `.venv`, installs build dependencies, and generates the architecture-specific DMG. If you have an older `.venv` made by Python 3.16 or another unsupported interpreter, it is removed and recreated.
+
+## Windows installers
+
+On Windows, run `build_windows.bat`. It creates a setup executable and a portable ZIP in `dist/`.
+
+## Tests
+
+```bash
+python -m pytest -v
+```
