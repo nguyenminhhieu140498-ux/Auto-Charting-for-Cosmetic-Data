@@ -826,6 +826,16 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "当前筛选条件无匹配数据。",
         "vi": "Bộ lọc hiện tại không còn dòng dữ liệu nào.",
     },
+    "err_map_topsub_first": {
+        "en": "Map Top Sub and FATP units first.",
+        "zh": "请先完成 Top Sub 与 FATP 序列号映射。",
+        "vi": "Vui lòng ánh xạ cặp đơn vị Top Sub và FATP trước.",
+    },
+    "err_invalid_sample_limit": {
+        "en": "Max lines must be a whole number (at least 25).",
+        "zh": "最大显示线条数必须为整数（不少于 25）。",
+        "vi": "Số đường tối đa phải là số nguyên (tối thiểu 25).",
+    },
 }
 
 

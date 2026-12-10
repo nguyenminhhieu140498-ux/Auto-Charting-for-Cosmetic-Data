@@ -8,7 +8,7 @@ from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import QSettings, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -75,7 +76,9 @@ from ui_shared import (
     InsightHeaderDialog,
     MultiSheetDialog,
     TableZoomFilter,
+    apply_app_theme,
     filter_vendor_breakdown_fields,
+    fit_window_to_screen,
 )
 from version import APP_AUTHOR, APP_NAME, APP_VERSION_TAG
 
@@ -99,8 +102,9 @@ class TopSubComparisonWindow(QMainWindow):
         valid_codes = {code for code, _ in LANGUAGES}
         self._lang = saved_lang if saved_lang in valid_codes else DEFAULT_LANGUAGE
 
-        self.resize(1540, 960)
-        self.setMinimumSize(1120, 720)
+        apply_app_theme()
+        self.setMinimumSize(960, 620)
+        fit_window_to_screen(self, 1500, 920)
         self._apply_window_icon()
 
         # Loaded datasets
@@ -152,15 +156,13 @@ class TopSubComparisonWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # ── Top Header Bar ──────────────────────────────────────────────────
+        # ── Top Header Bar + File Source Strip ──────────────────────────────
         header = QFrame()
         header.setObjectName("topHeaderBar")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(12, 9, 12, 9)
-        h_layout.setSpacing(8)
+        h_layout.setContentsMargins(14, 8, 14, 8)
+        h_layout.setSpacing(10)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
         t_row = QHBoxLayout()
         t_row.setSpacing(8)
         self.title_label = QLabel()
@@ -169,43 +171,7 @@ class TopSubComparisonWindow(QMainWindow):
         self.version_badge.setObjectName("versionBadge")
         t_row.addWidget(self.title_label)
         t_row.addWidget(self.version_badge)
-        t_row.addStretch(1)
-        title_col.addLayout(t_row)
-        h_layout.addLayout(title_col)
-
-        self.btn_open_topsub = QPushButton()
-        self.btn_open_topsub.setObjectName("accentSecondary")
-        self.btn_open_topsub.clicked.connect(self.open_topsub)
-        self.lbl_topsub = QLabel()
-        self.lbl_topsub.setObjectName("fileBadge")
-        self.lbl_topsub.setMaximumWidth(175)
-
-        self.btn_open_fatp = QPushButton()
-        self.btn_open_fatp.setObjectName("accentSecondary")
-        self.btn_open_fatp.clicked.connect(self.open_fatp)
-        self.lbl_fatp = QLabel()
-        self.lbl_fatp.setObjectName("fileBadge")
-        self.lbl_fatp.setMaximumWidth(175)
-
-        self.btn_open_map = QPushButton()
-        self.btn_open_map.clicked.connect(self.open_mapping)
-        self.lbl_map = QLabel()
-        self.lbl_map.setObjectName("fileBadge")
-        self.lbl_map.setMaximumWidth(165)
-
-        self.btn_open_bm = QPushButton()
-        self.btn_open_bm.clicked.connect(self.open_build_matrix)
-        self.lbl_bm = QLabel()
-        self.lbl_bm.setObjectName("fileBadge")
-        self.lbl_bm.setMaximumWidth(155)
-
-        for w in (
-            self.btn_open_topsub, self.lbl_topsub,
-            self.btn_open_fatp, self.lbl_fatp,
-            self.btn_open_map, self.lbl_map,
-            self.btn_open_bm, self.lbl_bm,
-        ):
-            h_layout.addWidget(w)
+        h_layout.addLayout(t_row)
 
         h_layout.addStretch(1)
         self.lang_label = QLabel()
@@ -219,6 +185,52 @@ class TopSubComparisonWindow(QMainWindow):
         h_layout.addWidget(self.lang_combo)
         root.addWidget(header)
 
+        source_bar = QFrame()
+        source_bar.setObjectName("fileSourceBar")
+        s_layout = QHBoxLayout(source_bar)
+        s_layout.setContentsMargins(14, 6, 14, 6)
+        s_layout.setSpacing(6)
+
+        self.btn_open_topsub = QPushButton()
+        self.btn_open_topsub.setObjectName("accentSecondary")
+        self.btn_open_topsub.clicked.connect(self.open_topsub)
+        self.lbl_topsub = QLabel()
+        self.lbl_topsub.setObjectName("fileBadge")
+        self.lbl_topsub.setMinimumWidth(70)
+        self.lbl_topsub.setMaximumWidth(160)
+
+        self.btn_open_fatp = QPushButton()
+        self.btn_open_fatp.setObjectName("accentSecondary")
+        self.btn_open_fatp.clicked.connect(self.open_fatp)
+        self.lbl_fatp = QLabel()
+        self.lbl_fatp.setObjectName("fileBadge")
+        self.lbl_fatp.setMinimumWidth(70)
+        self.lbl_fatp.setMaximumWidth(160)
+
+        self.btn_open_map = QPushButton()
+        self.btn_open_map.clicked.connect(self.open_mapping)
+        self.lbl_map = QLabel()
+        self.lbl_map.setObjectName("fileBadge")
+        self.lbl_map.setMinimumWidth(70)
+        self.lbl_map.setMaximumWidth(155)
+
+        self.btn_open_bm = QPushButton()
+        self.btn_open_bm.clicked.connect(self.open_build_matrix)
+        self.lbl_bm = QLabel()
+        self.lbl_bm.setObjectName("fileBadge")
+        self.lbl_bm.setMinimumWidth(70)
+        self.lbl_bm.setMaximumWidth(150)
+
+        for w in (
+            self.btn_open_topsub, self.lbl_topsub,
+            self.btn_open_fatp, self.lbl_fatp,
+            self.btn_open_map, self.lbl_map,
+            self.btn_open_bm, self.lbl_bm,
+        ):
+            s_layout.addWidget(w)
+        s_layout.addStretch(1)
+        root.addWidget(source_bar)
+
         # ── Body Splitter ───────────────────────────────────────────────────
         body_wrap = QWidget()
         body_layout = QVBoxLayout(body_wrap)
@@ -230,12 +242,11 @@ class TopSubComparisonWindow(QMainWindow):
 
         self.input_scroll_area = QScrollArea()
         self.input_scroll_area.setWidgetResizable(True)
-        self.input_scroll_area.setMinimumWidth(510)
-        self.input_scroll_area.setMaximumWidth(640)
-        self.input_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.input_scroll_area.setMinimumWidth(410)
+        self.input_scroll_area.setMaximumWidth(620)
+        self.input_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
         controls_container = QWidget()
-        controls_container.setMaximumWidth(495)
         cl = QVBoxLayout(controls_container)
         cl.setContentsMargins(4, 2, 8, 12)
         cl.setSpacing(10)
@@ -243,6 +254,7 @@ class TopSubComparisonWindow(QMainWindow):
         # Card 1: Unit SN ↔ Top Case SN Mapping
         self.grp_bridge = QGroupBox()
         f1 = QFormLayout(self.grp_bridge)
+        f1.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         f1.setSpacing(7)
         self.lbl_ts_sn = QLabel()
         self.lbl_map_tc = QLabel()
@@ -258,9 +270,11 @@ class TopSubComparisonWindow(QMainWindow):
         self.bm_cfg_col = QComboBox()
         for cb in (self.ts_sn_col, self.map_tc_col, self.map_unit_col, self.fatp_sn_col, self.bm_cfg_col):
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            cb.setMinimumContentsLength(10)
+            cb.setMinimumContentsLength(6)
+            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         self.duplicate_mode = QComboBox()
+        self.duplicate_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for internal_mode, _ in DUPLICATE_MODES:
             self.duplicate_mode.addItem(internal_mode, internal_mode)
 
@@ -280,6 +294,7 @@ class TopSubComparisonWindow(QMainWindow):
         # Card 2: Vendor · Breakdown Filters (with search)
         self.grp_grouping = QGroupBox()
         f2 = QFormLayout(self.grp_grouping)
+        f2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         f2.setSpacing(6)
         self.lbl_vendor_field = QLabel()
         self.vendor_field_search = QLineEdit()
@@ -287,7 +302,8 @@ class TopSubComparisonWindow(QMainWindow):
         self.vendor_field_search.textChanged.connect(lambda: self._populate_field_combos())
         self.vendor_column = QComboBox()
         self.vendor_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.vendor_column.setMinimumContentsLength(10)
+        self.vendor_column.setMinimumContentsLength(6)
+        self.vendor_column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         f2.addRow(self.lbl_vendor_field, self.vendor_field_search)
         f2.addRow("", self.vendor_column)
 
@@ -317,7 +333,8 @@ class TopSubComparisonWindow(QMainWindow):
         self.facet_field_search.textChanged.connect(lambda: self._populate_field_combos())
         self.facet_column = QComboBox()
         self.facet_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.facet_column.setMinimumContentsLength(10)
+        self.facet_column.setMinimumContentsLength(6)
+        self.facet_column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         f2.addRow(self.lbl_breakdown_field, self.facet_field_search)
         f2.addRow("", self.facet_column)
 
@@ -397,6 +414,7 @@ class TopSubComparisonWindow(QMainWindow):
 
         self.single_spec_box = QWidget()
         sf = QFormLayout(self.single_spec_box)
+        sf.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         sf.setContentsMargins(0, 2, 0, 2)
         self.usl = QLineEdit()
         self.target = QLineEdit()
@@ -418,7 +436,8 @@ class TopSubComparisonWindow(QMainWindow):
         self.spec_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         mf.addWidget(self.spec_table)
 
-        spec_btns = QHBoxLayout()
+        spec_btns = QGridLayout()
+        spec_btns.setSpacing(6)
         self.btn_add_spec = QPushButton()
         self.btn_del_spec = QPushButton()
         self.btn_imp_spec = QPushButton()
@@ -427,8 +446,10 @@ class TopSubComparisonWindow(QMainWindow):
         self.btn_del_spec.clicked.connect(self.delete_spec_row)
         self.btn_imp_spec.clicked.connect(self.import_specs)
         self.btn_exp_spec.clicked.connect(self.export_specs)
-        for btn in (self.btn_add_spec, self.btn_del_spec, self.btn_imp_spec, self.btn_exp_spec):
-            spec_btns.addWidget(btn)
+        spec_btns.addWidget(self.btn_add_spec, 0, 0)
+        spec_btns.addWidget(self.btn_del_spec, 0, 1)
+        spec_btns.addWidget(self.btn_imp_spec, 1, 0)
+        spec_btns.addWidget(self.btn_exp_spec, 1, 1)
         mf.addLayout(spec_btns)
 
         self.btn_auto_fill_specs = QPushButton()
@@ -448,7 +469,8 @@ class TopSubComparisonWindow(QMainWindow):
         self.build_button.clicked.connect(self.build_charts)
         a5.addWidget(self.build_button)
 
-        exp_row = QHBoxLayout()
+        exp_grid = QGridLayout()
+        exp_grid.setSpacing(6)
         self.btn_save_png = QPushButton()
         self.btn_save_pdf = QPushButton()
         self.btn_export_xlsx = QPushButton()
@@ -460,9 +482,12 @@ class TopSubComparisonWindow(QMainWindow):
         self.btn_export_xlsx.clicked.connect(self.export_excel)
         self.btn_save_pptx.clicked.connect(self.save_pptx)
         self.btn_reset.clicked.connect(self.start_over)
-        for btn in (self.btn_save_png, self.btn_save_pdf, self.btn_export_xlsx, self.btn_save_pptx, self.btn_reset):
-            exp_row.addWidget(btn)
-        a5.addLayout(exp_row)
+        exp_grid.addWidget(self.btn_save_png, 0, 0)
+        exp_grid.addWidget(self.btn_save_pdf, 0, 1)
+        exp_grid.addWidget(self.btn_export_xlsx, 1, 0)
+        exp_grid.addWidget(self.btn_save_pptx, 1, 1)
+        a5.addLayout(exp_grid)
+        a5.addWidget(self.btn_reset)
         cl.addWidget(self.grp_actions)
         cl.addStretch(1)
 
@@ -486,42 +511,27 @@ class TopSubComparisonWindow(QMainWindow):
 
         chart_toolbar = QFrame()
         chart_toolbar.setObjectName("chartToolbar")
-        tb = QHBoxLayout(chart_toolbar)
-        tb.setContentsMargins(10, 6, 10, 6)
+        tb_wrap = QVBoxLayout(chart_toolbar)
+        tb_wrap.setContentsMargins(10, 6, 10, 6)
+        tb_wrap.setSpacing(4)
+
+        tb = QHBoxLayout()
+        tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(5)
 
         self.prev = QPushButton("◀")
-        self.prev.setFixedWidth(32)
+        self.prev.setFixedWidth(30)
         self.next = QPushButton("▶")
-        self.next.setFixedWidth(32)
+        self.next.setFixedWidth(30)
         self.prev.clicked.connect(lambda: self.show_page(-1))
         self.next.clicked.connect(lambda: self.show_page(1))
         self.page_label = QLabel()
-        self.page_label.setStyleSheet("font-weight: 700; color: #1e293b; padding: 0 5px;")
+        self.page_label.setObjectName("pageLabel")
 
         tb.addWidget(self.prev)
         tb.addWidget(self.page_label)
         tb.addWidget(self.next)
         tb.addStretch(1)
-
-        # Stretch X / Y sliders
-        self.lbl_stretch_x = QLabel()
-        self.slider_x = QSlider(Qt.Orientation.Horizontal)
-        self.slider_x.setRange(60, 260)
-        self.slider_x.setValue(100)
-        self.slider_x.setFixedWidth(58)
-        self.lbl_stretch_y = QLabel()
-        self.slider_y = QSlider(Qt.Orientation.Horizontal)
-        self.slider_y.setRange(60, 260)
-        self.slider_y.setValue(100)
-        self.slider_y.setFixedWidth(58)
-        self.btn_stretch_reset = QPushButton("1:1")
-        self.btn_stretch_reset.setFixedWidth(34)
-        self.slider_x.valueChanged.connect(self._on_stretch_sliding)
-        self.slider_y.valueChanged.connect(self._on_stretch_sliding)
-        self.slider_x.sliderReleased.connect(self._on_stretch_committed)
-        self.slider_y.sliderReleased.connect(self._on_stretch_committed)
-        self.btn_stretch_reset.clicked.connect(self._reset_stretch)
 
         self.fit_button = QPushButton()
         self.fit_button.setCheckable(True)
@@ -530,24 +540,51 @@ class TopSubComparisonWindow(QMainWindow):
         self.actual_size_button = QPushButton()
         self.actual_size_button.clicked.connect(lambda: self.chart_view.zoom_actual_size())
         self.zoom_out_button = QPushButton("−")
-        self.zoom_out_button.setFixedWidth(30)
+        self.zoom_out_button.setFixedWidth(28)
         self.zoom_out_button.clicked.connect(lambda: self.chart_view.zoom_by(0.78))
         self.zoom_badge = QLabel("Fit")
         self.zoom_badge.setObjectName("zoomBadge")
         self.zoom_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.zoom_badge.setMinimumWidth(104)
+        self.zoom_badge.setMinimumWidth(84)
         self.zoom_in_button = QPushButton("+")
-        self.zoom_in_button.setFixedWidth(30)
+        self.zoom_in_button.setFixedWidth(28)
         self.zoom_in_button.clicked.connect(lambda: self.chart_view.zoom_by(1.28))
+        self.zoom_reset_button = QPushButton()
+        self.zoom_reset_button.clicked.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
         for w in (
-            self.lbl_stretch_x, self.slider_x,
-            self.lbl_stretch_y, self.slider_y,
-            self.btn_stretch_reset,
             self.fit_button, self.actual_size_button,
             self.zoom_out_button, self.zoom_badge, self.zoom_in_button,
+            self.zoom_reset_button,
         ):
             tb.addWidget(w)
+
+        tb_stretch = QHBoxLayout()
+        tb_stretch.setContentsMargins(0, 0, 0, 0)
+        tb_stretch.setSpacing(6)
+        self.lbl_stretch_x = QLabel()
+        self.slider_x = QSlider(Qt.Orientation.Horizontal)
+        self.slider_x.setRange(60, 260)
+        self.slider_x.setValue(100)
+        self.slider_x.setFixedWidth(90)
+        self.lbl_stretch_y = QLabel()
+        self.slider_y = QSlider(Qt.Orientation.Horizontal)
+        self.slider_y.setRange(60, 260)
+        self.slider_y.setValue(100)
+        self.slider_y.setFixedWidth(90)
+        self.btn_stretch_reset = QPushButton("1:1")
+        self.btn_stretch_reset.setFixedWidth(36)
+        self.slider_x.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_y.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_x.sliderReleased.connect(self._on_stretch_committed)
+        self.slider_y.sliderReleased.connect(self._on_stretch_committed)
+        self.btn_stretch_reset.clicked.connect(self._reset_stretch)
+        for w in (self.lbl_stretch_x, self.slider_x, self.lbl_stretch_y, self.slider_y, self.btn_stretch_reset):
+            tb_stretch.addWidget(w)
+        tb_stretch.addStretch(1)
+
+        tb_wrap.addLayout(tb)
+        tb_wrap.addLayout(tb_stretch)
         cc_layout.addWidget(chart_toolbar)
 
         self.chart_view = ChartPreviewView(self)
@@ -605,13 +642,14 @@ class TopSubComparisonWindow(QMainWindow):
         self.main_splitter.addWidget(right_panel)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes([520, 1020])
+        self.main_splitter.setSizes([460, 1040])
         body_layout.addWidget(self.main_splitter, 1)
 
         status_row = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        self.progress.setFixedWidth(140)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedWidth(120)
         self.status = QLabel()
         self.version = QLabel()
         self.version.setObjectName("subtleHint")
@@ -632,6 +670,9 @@ class TopSubComparisonWindow(QMainWindow):
         self._table_zoom_filter = TableZoomFilter(zoom_targets, self)
         for t in zoom_targets:
             t.installEventFilter(self._table_zoom_filter)
+
+        self._shortcut_fit = QShortcut(QKeySequence("Ctrl+0"), self)
+        self._shortcut_fit.activated.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
     # ── Localization ────────────────────────────────────────────────────────
     def _t(self, key: str, **kwargs) -> str:
@@ -733,6 +774,9 @@ class TopSubComparisonWindow(QMainWindow):
         self.btn_stretch_reset.setText(self._t("stretch_reset"))
         self.fit_button.setText(self._t("fit_to_frame"))
         self.actual_size_button.setText(self._t("actual_size"))
+        self.zoom_in_button.setToolTip(self._t("zoom_in"))
+        self.zoom_out_button.setToolTip(self._t("zoom_out"))
+        self.zoom_reset_button.setText(self._t("zoom_reset"))
         self.chart_view.set_empty_text(self._t("empty_preview_title"), self._t("empty_preview_hint"))
 
         self.vendor_summary_title.setText(self._t("vendor_commonality_title"))
@@ -1121,6 +1165,7 @@ class TopSubComparisonWindow(QMainWindow):
         self.slider_y.blockSignals(False)
         self._stretch_x = 1.0
         self._stretch_y = 1.0
+        self.chart_view.set_preview_stretch(1.0, 1.0)
         if self._build_context is not None:
             self._rerender_all_charts()
 
@@ -1133,7 +1178,7 @@ class TopSubComparisonWindow(QMainWindow):
 
     def build_charts(self) -> None:
         if self.topsub_paired is None or self.fatp_paired is None:
-            self._error("Map Top Sub ↔ FATP units first.")
+            self._error(self._t("err_map_topsub_first"))
             return
         selected_pts = self.selected_paired_points()
         if not selected_pts:
@@ -1237,6 +1282,18 @@ class TopSubComparisonWindow(QMainWindow):
             return
         self._rerender_all_charts()
 
+    def _close_figures(self) -> None:
+        for fig in self._chart_figures.values():
+            try:
+                fig.clear()
+            except Exception:
+                pass
+        self._chart_figures = {}
+
+    def closeEvent(self, event) -> None:
+        self._close_figures()
+        super().closeEvent(event)
+
     def _rerender_all_charts(self) -> None:
         ctx = self._build_context
         if ctx is None:
@@ -1263,6 +1320,7 @@ class TopSubComparisonWindow(QMainWindow):
                 )
             figures[cname] = fig
 
+        self._close_figures()
         self._chart_figures = figures
         self._pixmap_cache.clear()
         self._render_page(animate=False)
@@ -1391,9 +1449,19 @@ class TopSubComparisonWindow(QMainWindow):
         self.bm_data = None
         self.topsub_paired = None
         self.fatp_paired = None
+        self._mapping_added_cols = set()
+        self._bm_added_cols = set()
+        self._topsub_limits = {}
+        self._fatp_limits = {}
         self._paired_points = []
         self._selected_point_set.clear()
-        self._chart_figures = {}
+        self._last_stats = None
+        self._last_overall = None
+        self._last_summary = pd.DataFrame()
+        self._last_failures = pd.DataFrame()
+        self._last_specs = []
+        self._fail_selection_ready = False
+        self._close_figures()
         self._pixmap_cache.clear()
         self._chart_names = []
         self._build_context = None
@@ -1405,12 +1473,22 @@ class TopSubComparisonWindow(QMainWindow):
             cb.clear()
         for lst in (self.vendor_values, self.facet_values, self.points_list):
             lst.clear()
+        self.vendor_field_search.clear()
+        self.facet_field_search.clear()
+        self.point_search.clear()
+        self.usl.clear()
+        self.target.clear()
+        self.lsl.clear()
         self.spec_table.setRowCount(0)
+        self.btn_auto_fill_specs.setVisible(False)
         self.summary_table.clear()
         self.summary_table.setRowCount(0)
+        self.summary_table.setColumnCount(0)
         self.fail_table.clear()
         self.fail_table.setRowCount(0)
+        self.fail_table.setColumnCount(0)
         self.chart_view.clear_chart()
         self.page_label.setText(self._t("chart_page_empty"))
         self._reset_stretch()
+        self._update_point_counter()
         self._progress(0, self._t("status_reset"))

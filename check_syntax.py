@@ -7,6 +7,7 @@ MODULES = (
     "version.py",
     "i18n.py",
     "app_icon.py",
+    "run_app.py",
     "deduplication_fix.py",
     "insight_raw_reader.py",
     "cosmetic_charts.py",

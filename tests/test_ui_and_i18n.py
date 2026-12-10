@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
 from auto_charting_app import AutoChartingWindow
 from topsub_comparison_window import TopSubComparisonWindow
-from ui_shared import filter_vendor_breakdown_fields
+from ui_shared import apply_app_theme, excel_column_label, filter_vendor_breakdown_fields
 from version import APP_DISPLAY_TITLE
 
 
@@ -155,4 +155,21 @@ def test_autofill_only_selected_and_topsub_window(qapp):
 
     ts_win = TopSubComparisonWindow(language="vi")
     assert ts_win.chk_boxplot.isChecked() and ts_win.chk_fail_lines.isChecked()
+    ts_win._topsub_limits = {"11AA": {"USL": 0.1}}
+    ts_win.point_search.setText("11AA")
+    ts_win.start_over()
+    assert ts_win._topsub_limits == {}
+    assert ts_win.point_search.text() == ""
     ts_win.close()
+
+
+def test_excel_column_label_beyond_z_and_light_theme(qapp):
+    assert excel_column_label(0) == "A"
+    assert excel_column_label(25) == "Z"
+    assert excel_column_label(26) == "AA"
+    assert excel_column_label(27) == "AB"
+
+    apply_app_theme(qapp)
+    assert qapp.property("_auto_charting_themed") is True
+    assert "#0f4c5c" in qapp.styleSheet()
+    assert qapp.palette().window().color().name() == "#f4f5f7"

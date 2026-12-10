@@ -8,7 +8,7 @@ from matplotlib.figure import Figure
 import numpy as np
 import pandas as pd
 from PySide6.QtCore import QSettings, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -80,7 +81,9 @@ from ui_shared import (
     InsightHeaderDialog,
     MultiSheetDialog,
     TableZoomFilter,
+    apply_app_theme,
     filter_vendor_breakdown_fields,
+    fit_window_to_screen,
 )
 from version import APP_AUTHOR, APP_DISPLAY_TITLE, APP_NAME, APP_VERSION_TAG
 
@@ -101,9 +104,10 @@ class AutoChartingWindow(QMainWindow):
         valid_codes = {code for code, _ in LANGUAGES}
         self._lang = saved_lang if saved_lang in valid_codes else DEFAULT_LANGUAGE
 
+        apply_app_theme()
         self.setWindowTitle(APP_DISPLAY_TITLE)
-        self.resize(1560, 960)
-        self.setMinimumSize(1140, 720)
+        self.setMinimumSize(960, 620)
+        fit_window_to_screen(self, 1500, 920)
         self._apply_window_icon()
 
         # Core state
@@ -158,20 +162,19 @@ class AutoChartingWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # ── Top Header Bar ──────────────────────────────────────────────────
+        # ── Top Header Bar + File Source Strip ──────────────────────────────
         header = QFrame()
         header.setObjectName("topHeaderBar")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(12, 9, 12, 9)
-        h_layout.setSpacing(7)
+        h_layout.setContentsMargins(14, 8, 14, 8)
+        h_layout.setSpacing(10)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
         title_row = QHBoxLayout()
-        title_row.setSpacing(7)
+        title_row.setSpacing(8)
         self.title_label = QLabel(APP_NAME)
         self.title_label.setObjectName("appTitleLabel")
-        self.title_label.setMinimumWidth(255)
         self.version_badge = QLabel(APP_VERSION_TAG)
         self.version_badge.setObjectName("versionBadge")
         title_row.addWidget(self.title_label)
@@ -182,36 +185,6 @@ class AutoChartingWindow(QMainWindow):
         title_col.addLayout(title_row)
         title_col.addWidget(self.subtitle_label)
         h_layout.addLayout(title_col)
-
-        h_layout.addSpacing(8)
-        self.open_meas_btn = QPushButton()
-        self.open_meas_btn.setObjectName("accentSecondary")
-        self.open_meas_btn.clicked.connect(self.open_measurements)
-        h_layout.addWidget(self.open_meas_btn)
-
-        self.data_label = QLabel()
-        self.data_label.setObjectName("fileBadge")
-        self.data_label.setMaximumWidth(145)
-        h_layout.addWidget(self.data_label)
-
-        self.open_map_btn = QPushButton()
-        self.open_map_btn.clicked.connect(self.open_mapping)
-        h_layout.addWidget(self.open_map_btn)
-
-        self.mapping_label = QLabel()
-        self.mapping_label.setObjectName("fileBadge")
-        self.mapping_label.setMaximumWidth(125)
-        h_layout.addWidget(self.mapping_label)
-
-        self.open_bm_btn = QPushButton()
-        self.open_bm_btn.clicked.connect(self.open_build_matrix)
-        h_layout.addWidget(self.open_bm_btn)
-
-        self.bm_label = QLabel()
-        self.bm_label.setObjectName("fileBadge")
-        self.bm_label.setMaximumWidth(125)
-        h_layout.addWidget(self.bm_label)
-
         h_layout.addStretch(1)
 
         self.btn_topsub_mode = QPushButton()
@@ -231,6 +204,48 @@ class AutoChartingWindow(QMainWindow):
 
         root.addWidget(header)
 
+        source_bar = QFrame()
+        source_bar.setObjectName("fileSourceBar")
+        s_layout = QHBoxLayout(source_bar)
+        s_layout.setContentsMargins(14, 6, 14, 6)
+        s_layout.setSpacing(8)
+
+        self.open_meas_btn = QPushButton()
+        self.open_meas_btn.setObjectName("accentSecondary")
+        self.open_meas_btn.clicked.connect(self.open_measurements)
+        s_layout.addWidget(self.open_meas_btn)
+
+        self.data_label = QLabel()
+        self.data_label.setObjectName("fileBadge")
+        self.data_label.setMinimumWidth(140)
+        self.data_label.setMaximumWidth(220)
+        s_layout.addWidget(self.data_label)
+
+        s_layout.addSpacing(4)
+        self.open_map_btn = QPushButton()
+        self.open_map_btn.clicked.connect(self.open_mapping)
+        s_layout.addWidget(self.open_map_btn)
+
+        self.mapping_label = QLabel()
+        self.mapping_label.setObjectName("fileBadge")
+        self.mapping_label.setMinimumWidth(120)
+        self.mapping_label.setMaximumWidth(200)
+        s_layout.addWidget(self.mapping_label)
+
+        s_layout.addSpacing(4)
+        self.open_bm_btn = QPushButton()
+        self.open_bm_btn.clicked.connect(self.open_build_matrix)
+        s_layout.addWidget(self.open_bm_btn)
+
+        self.bm_label = QLabel()
+        self.bm_label.setObjectName("fileBadge")
+        self.bm_label.setMinimumWidth(120)
+        self.bm_label.setMaximumWidth(200)
+        s_layout.addWidget(self.bm_label)
+        s_layout.addStretch(1)
+
+        root.addWidget(source_bar)
+
         # ── Main Body Splitter ──────────────────────────────────────────────
         body_wrap = QWidget()
         body_layout = QVBoxLayout(body_wrap)
@@ -244,9 +259,9 @@ class AutoChartingWindow(QMainWindow):
         self.input_scroll_area = QScrollArea()
         self.input_scroll_area.setObjectName("inputControlsScrollArea")
         self.input_scroll_area.setWidgetResizable(True)
-        self.input_scroll_area.setMinimumWidth(490)
-        self.input_scroll_area.setMaximumWidth(640)
-        self.input_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.input_scroll_area.setMinimumWidth(410)
+        self.input_scroll_area.setMaximumWidth(620)
+        self.input_scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.input_scroll_area.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
 
         controls_container = QWidget()
@@ -257,13 +272,16 @@ class AutoChartingWindow(QMainWindow):
         # Card 1: Data, Unit Mapping & Build Matrix
         self.grp_mapping = QGroupBox()
         f1 = QFormLayout(self.grp_mapping)
+        f1.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         f1.setSpacing(7)
         self.unit_key = QComboBox()
         self.unit_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.unit_key.setMinimumContentsLength(10)
+        self.unit_key.setMinimumContentsLength(6)
         self.mapping_key = QComboBox()
         self.mapping_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.mapping_key.setMinimumContentsLength(10)
+        self.mapping_key.setMinimumContentsLength(6)
+        for cb in (self.unit_key, self.mapping_key):
+            cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.lbl_unit_key = QLabel()
         self.lbl_mapping_key = QLabel()
         f1.addRow(self.lbl_unit_key, self.unit_key)
@@ -282,7 +300,8 @@ class AutoChartingWindow(QMainWindow):
 
         self.duplicate_mode = QComboBox()
         self.duplicate_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.duplicate_mode.setMinimumContentsLength(10)
+        self.duplicate_mode.setMinimumContentsLength(6)
+        self.duplicate_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for internal_mode, _ in DUPLICATE_MODES:
             self.duplicate_mode.addItem(internal_mode, internal_mode)
         self.lbl_dup_mode = QLabel()
@@ -297,7 +316,8 @@ class AutoChartingWindow(QMainWindow):
         self.lbl_bm_config = QLabel()
         self.bm_config_key = QComboBox()
         self.bm_config_key.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.bm_config_key.setMinimumContentsLength(10)
+        self.bm_config_key.setMinimumContentsLength(6)
+        self.bm_config_key.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         f1.addRow(self.lbl_bm_config, self.bm_config_key)
 
         self.btn_bridge_bm = QPushButton()
@@ -309,6 +329,7 @@ class AutoChartingWindow(QMainWindow):
         # Card 2: Vendor & Breakdown Filters (with keyword search + Mapping vendor-only filter)
         self.grp_grouping = QGroupBox()
         f2 = QFormLayout(self.grp_grouping)
+        f2.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         f2.setSpacing(6)
         self.lbl_vendor_field = QLabel()
         self.vendor_field_search = QLineEdit()
@@ -316,7 +337,8 @@ class AutoChartingWindow(QMainWindow):
         self.vendor_field_search.textChanged.connect(self._populate_vendor_breakdown_combos)
         self.vendor_column = QComboBox()
         self.vendor_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.vendor_column.setMinimumContentsLength(10)
+        self.vendor_column.setMinimumContentsLength(6)
+        self.vendor_column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         f2.addRow(self.lbl_vendor_field, self.vendor_field_search)
         f2.addRow("", self.vendor_column)
 
@@ -347,7 +369,8 @@ class AutoChartingWindow(QMainWindow):
         self.facet_field_search.textChanged.connect(self._populate_vendor_breakdown_combos)
         self.facet_column = QComboBox()
         self.facet_column.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.facet_column.setMinimumContentsLength(10)
+        self.facet_column.setMinimumContentsLength(6)
+        self.facet_column.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         f2.addRow(self.lbl_breakdown_field, self.facet_field_search)
         f2.addRow("", self.facet_column)
 
@@ -434,6 +457,7 @@ class AutoChartingWindow(QMainWindow):
 
         self.single_spec_box = QWidget()
         sf = QFormLayout(self.single_spec_box)
+        sf.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         sf.setContentsMargins(0, 2, 0, 2)
         sf.setSpacing(6)
         self.usl = QLineEdit()
@@ -463,7 +487,8 @@ class AutoChartingWindow(QMainWindow):
         self.spec_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         mf.addWidget(self.spec_table)
 
-        spec_btn_row1 = QHBoxLayout()
+        spec_btn_grid = QGridLayout()
+        spec_btn_grid.setSpacing(6)
         self.btn_add_spec = QPushButton()
         self.btn_del_spec = QPushButton()
         self.btn_imp_spec = QPushButton()
@@ -472,10 +497,12 @@ class AutoChartingWindow(QMainWindow):
         self.btn_del_spec.clicked.connect(self.delete_spec_row)
         self.btn_imp_spec.clicked.connect(self.import_specs)
         self.btn_exp_spec.clicked.connect(self.export_specs)
-        for btn in (self.btn_add_spec, self.btn_del_spec, self.btn_imp_spec, self.btn_exp_spec):
-            spec_btn_row1.addWidget(btn)
+        spec_btn_grid.addWidget(self.btn_add_spec, 0, 0)
+        spec_btn_grid.addWidget(self.btn_del_spec, 0, 1)
+        spec_btn_grid.addWidget(self.btn_imp_spec, 1, 0)
+        spec_btn_grid.addWidget(self.btn_exp_spec, 1, 1)
         self._spec_buttons = [self.btn_add_spec, self.btn_del_spec, self.btn_imp_spec, self.btn_exp_spec]
-        mf.addLayout(spec_btn_row1)
+        mf.addLayout(spec_btn_grid)
 
         self.btn_auto_fill_specs = QPushButton()
         self.btn_auto_fill_specs.setObjectName("accentSecondary")
@@ -492,6 +519,7 @@ class AutoChartingWindow(QMainWindow):
         sample_row = QHBoxLayout()
         self.lbl_max_lines = QLabel()
         self.sample = QLineEdit("350")
+        self.sample.setValidator(QIntValidator(25, 100000, self))
         self.sample.setFixedWidth(80)
         sample_row.addWidget(self.lbl_max_lines)
         sample_row.addWidget(self.sample)
@@ -508,7 +536,8 @@ class AutoChartingWindow(QMainWindow):
         self.build_button.clicked.connect(self.build_charts)
         a5.addWidget(self.build_button)
 
-        exp_row1 = QHBoxLayout()
+        exp_grid = QGridLayout()
+        exp_grid.setSpacing(6)
         self.btn_save_png = QPushButton()
         self.btn_save_pdf = QPushButton()
         self.btn_export_xlsx = QPushButton()
@@ -517,9 +546,11 @@ class AutoChartingWindow(QMainWindow):
         self.btn_save_pdf.clicked.connect(self.save_pdf)
         self.btn_export_xlsx.clicked.connect(self.export_excel)
         self.btn_save_pptx.clicked.connect(self.save_pptx)
-        for btn in (self.btn_save_png, self.btn_save_pdf, self.btn_export_xlsx, self.btn_save_pptx):
-            exp_row1.addWidget(btn)
-        a5.addLayout(exp_row1)
+        exp_grid.addWidget(self.btn_save_png, 0, 0)
+        exp_grid.addWidget(self.btn_save_pdf, 0, 1)
+        exp_grid.addWidget(self.btn_export_xlsx, 1, 0)
+        exp_grid.addWidget(self.btn_save_pptx, 1, 1)
+        a5.addLayout(exp_grid)
 
         self.btn_reset = QPushButton()
         self.btn_reset.setObjectName("dangerSubtle")
@@ -549,42 +580,27 @@ class AutoChartingWindow(QMainWindow):
 
         chart_toolbar = QFrame()
         chart_toolbar.setObjectName("chartToolbar")
-        tb_layout = QHBoxLayout(chart_toolbar)
-        tb_layout.setContentsMargins(10, 6, 10, 6)
+        tb_wrap = QVBoxLayout(chart_toolbar)
+        tb_wrap.setContentsMargins(10, 6, 10, 6)
+        tb_wrap.setSpacing(4)
+
+        tb_layout = QHBoxLayout()
+        tb_layout.setContentsMargins(0, 0, 0, 0)
         tb_layout.setSpacing(5)
 
         self.prev = QPushButton("◀")
-        self.prev.setFixedWidth(32)
+        self.prev.setFixedWidth(30)
         self.next = QPushButton("▶")
-        self.next.setFixedWidth(32)
+        self.next.setFixedWidth(30)
         self.prev.clicked.connect(lambda: self.show_page(-1))
         self.next.clicked.connect(lambda: self.show_page(1))
         self.page_label = QLabel()
-        self.page_label.setStyleSheet("font-weight: 700; color: #1e293b; padding: 0 5px;")
+        self.page_label.setObjectName("pageLabel")
 
         tb_layout.addWidget(self.prev)
         tb_layout.addWidget(self.page_label)
         tb_layout.addWidget(self.next)
         tb_layout.addStretch(1)
-
-        # Horizontal & Vertical chart stretch controls
-        self.lbl_stretch_x = QLabel()
-        self.slider_x = QSlider(Qt.Orientation.Horizontal)
-        self.slider_x.setRange(60, 260)
-        self.slider_x.setValue(100)
-        self.slider_x.setFixedWidth(72)
-        self.lbl_stretch_y = QLabel()
-        self.slider_y = QSlider(Qt.Orientation.Horizontal)
-        self.slider_y.setRange(60, 260)
-        self.slider_y.setValue(100)
-        self.slider_y.setFixedWidth(72)
-        self.btn_stretch_reset = QPushButton("1:1")
-        self.btn_stretch_reset.setFixedWidth(36)
-        self.slider_x.valueChanged.connect(self._on_stretch_sliding)
-        self.slider_y.valueChanged.connect(self._on_stretch_sliding)
-        self.slider_x.sliderReleased.connect(self._on_stretch_committed)
-        self.slider_y.sliderReleased.connect(self._on_stretch_committed)
-        self.btn_stretch_reset.clicked.connect(self._reset_stretch)
 
         self.fit_button = QPushButton()
         self.fit_button.setCheckable(True)
@@ -595,30 +611,54 @@ class AutoChartingWindow(QMainWindow):
         self.actual_size_button.clicked.connect(self._on_actual_size)
 
         self.zoom_out_button = QPushButton("−")
-        self.zoom_out_button.setFixedWidth(30)
+        self.zoom_out_button.setFixedWidth(28)
         self.zoom_out_button.clicked.connect(lambda: self.chart_view.zoom_by(0.78))
 
         self.zoom_badge = QLabel("Fit")
         self.zoom_badge.setObjectName("zoomBadge")
         self.zoom_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.zoom_badge.setMinimumWidth(98)
+        self.zoom_badge.setMinimumWidth(84)
 
         self.zoom_in_button = QPushButton("+")
-        self.zoom_in_button.setFixedWidth(30)
+        self.zoom_in_button.setFixedWidth(28)
         self.zoom_in_button.clicked.connect(lambda: self.chart_view.zoom_by(1.28))
 
         self.zoom_reset_button = QPushButton()
         self.zoom_reset_button.clicked.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
         for w in (
-            self.lbl_stretch_x, self.slider_x,
-            self.lbl_stretch_y, self.slider_y,
-            self.btn_stretch_reset,
             self.fit_button, self.actual_size_button,
             self.zoom_out_button, self.zoom_badge, self.zoom_in_button,
             self.zoom_reset_button,
         ):
             tb_layout.addWidget(w)
+
+        tb_stretch = QHBoxLayout()
+        tb_stretch.setContentsMargins(0, 0, 0, 0)
+        tb_stretch.setSpacing(6)
+        self.lbl_stretch_x = QLabel()
+        self.slider_x = QSlider(Qt.Orientation.Horizontal)
+        self.slider_x.setRange(60, 260)
+        self.slider_x.setValue(100)
+        self.slider_x.setFixedWidth(90)
+        self.lbl_stretch_y = QLabel()
+        self.slider_y = QSlider(Qt.Orientation.Horizontal)
+        self.slider_y.setRange(60, 260)
+        self.slider_y.setValue(100)
+        self.slider_y.setFixedWidth(90)
+        self.btn_stretch_reset = QPushButton("1:1")
+        self.btn_stretch_reset.setFixedWidth(36)
+        self.slider_x.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_y.valueChanged.connect(self._on_stretch_sliding)
+        self.slider_x.sliderReleased.connect(self._on_stretch_committed)
+        self.slider_y.sliderReleased.connect(self._on_stretch_committed)
+        self.btn_stretch_reset.clicked.connect(self._reset_stretch)
+        for w in (self.lbl_stretch_x, self.slider_x, self.lbl_stretch_y, self.slider_y, self.btn_stretch_reset):
+            tb_stretch.addWidget(w)
+        tb_stretch.addStretch(1)
+
+        tb_wrap.addLayout(tb_layout)
+        tb_wrap.addLayout(tb_stretch)
         cc_layout.addWidget(chart_toolbar)
 
         self.chart_view = ChartPreviewView(self)
@@ -683,7 +723,7 @@ class AutoChartingWindow(QMainWindow):
         self.main_splitter.addWidget(right_panel)
         self.main_splitter.setStretchFactor(0, 0)
         self.main_splitter.setStretchFactor(1, 1)
-        self.main_splitter.setSizes([500, 1060])
+        self.main_splitter.setSizes([450, 1050])
         body_layout.addWidget(self.main_splitter, 1)
 
         status_row = QHBoxLayout()
@@ -691,7 +731,8 @@ class AutoChartingWindow(QMainWindow):
         status_row.setSpacing(10)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        self.progress.setFixedWidth(140)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedWidth(120)
         self.status = QLabel()
         self.version = QLabel()
         self.version.setObjectName("subtleHint")
@@ -717,6 +758,11 @@ class AutoChartingWindow(QMainWindow):
         self._table_zoom_filter = TableZoomFilter(zoom_targets, self)
         for target in zoom_targets:
             target.installEventFilter(self._table_zoom_filter)
+
+        self._shortcut_open = QShortcut(QKeySequence.StandardKey.Open, self)
+        self._shortcut_open.activated.connect(self.open_measurements)
+        self._shortcut_fit = QShortcut(QKeySequence("Ctrl+0"), self)
+        self._shortcut_fit.activated.connect(lambda: self.chart_view.fit_to_frame(animated=True))
 
     # ── Localization ────────────────────────────────────────────────────────
     def _t(self, key: str, **kwargs) -> str:
@@ -856,9 +902,28 @@ class AutoChartingWindow(QMainWindow):
             self.status.setText(self._t(self._last_status_key, **self._last_status_kwargs))
 
     def open_topsub_comparison(self) -> None:
+        self._child_windows = [w for w in self._child_windows if w.isVisible()]
         win = TopSubComparisonWindow(language=self._lang)
         win.show()
         self._child_windows.append(win)
+
+    def _close_figures(self) -> None:
+        for fig in self._chart_figures.values():
+            try:
+                fig.clear()
+            except Exception:
+                pass
+        self._chart_figures = {}
+
+    def closeEvent(self, event) -> None:
+        self._close_figures()
+        for win in list(self._child_windows):
+            try:
+                win.close()
+            except Exception:
+                pass
+        self._child_windows.clear()
+        super().closeEvent(event)
 
     # ── Status & Error Helpers ──────────────────────────────────────────────
     def _progress(self, value: int, message: str, *, status_key: str | None = None, status_kwargs: dict | None = None) -> None:
@@ -897,6 +962,7 @@ class AutoChartingWindow(QMainWindow):
         self.slider_y.blockSignals(False)
         self._stretch_x = 1.0
         self._stretch_y = 1.0
+        self.chart_view.set_preview_stretch(1.0, 1.0)
         if self._full_filtered_data is not None and self._chart_context is not None:
             self._render_composed_chart_data(self._selected_fail_sns() or None)
 
@@ -1365,7 +1431,11 @@ class AutoChartingWindow(QMainWindow):
             if filtered.empty:
                 raise ValueError(self._t("err_no_rows"))
 
-            limit = max(25, int(self.sample.text().strip() or "350"))
+            raw_limit = self.sample.text().strip() or "350"
+            try:
+                limit = max(25, int(raw_limit))
+            except ValueError as exc:
+                raise ValueError(self._t("err_invalid_sample_limit")) from exc
             self._full_filtered_data = filtered.copy()
             self._chart_context = {
                 "key": key,
@@ -1482,6 +1552,7 @@ class AutoChartingWindow(QMainWindow):
                 )
             figures[chart_name] = figure
 
+        self._close_figures()
         self._chart_figures = figures
         self._pixmap_cache.clear()
         self._chart_data = chart_data
@@ -1704,7 +1775,7 @@ class AutoChartingWindow(QMainWindow):
         self._last_summary = pd.DataFrame()
         self._last_failures = pd.DataFrame()
         self._last_specs = []
-        self._chart_figures = {}
+        self._close_figures()
         self._pixmap_cache.clear()
         self._chart_names = []
         self._chart_data = None
@@ -1750,7 +1821,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_DISPLAY_TITLE)
-    app.setStyleSheet(APP_STYLESHEET)
+    apply_app_theme(app)
     window = AutoChartingWindow()
     window.show()
     return app.exec()
