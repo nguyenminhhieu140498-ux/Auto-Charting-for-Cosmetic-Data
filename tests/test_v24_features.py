@@ -50,9 +50,9 @@ def test_top_strip_per_factor_means_and_dense_stride():
     texts = [t.get_text() for t in ax.texts]
     assert any("Mean(EVW)" in t for t in texts)
     assert any("Mean(FX)" in t for t in texts)
-    # Adaptive stride reduces numeric labels below 40 per vendor row
-    numeric_labels = [t for t in texts if t.replace(".", "", 1).replace("-", "", 1).isdigit()]
-    assert len(numeric_labels) < 80
+    # All 40 X points per vendor row are rendered (no stride skipping in v2.5.0)
+    numeric_labels = [t for t in texts if "." in t and t.replace(".", "", 1).replace("-", "", 1).isdigit()]
+    assert len(numeric_labels) == 80
 
 
 def test_multi_sn_highlight_and_collapsible_jmp_bar(qapp):

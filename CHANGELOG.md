@@ -3,6 +3,16 @@
 All notable changes to **Auto Charting for Cosmetic Data** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.5.0 — 2026-12-11
+### Chart Options Popup, Complete Per-Factor Means, Hover Preview & Layout Polish
+- **Unit Highlight Card Beside Fail SN:** Moved `Highlight Unit SN` out of the chart toolbar into a dedicated `UnitHighlightCard` positioned beside the `Fail SN` card in both Main App and TopSub vs FATP windows with proportional splitter sizing.
+- **Chart Options Popup Dialog (No JMP Branding):** Removed the inline JMP bar and `"JMP"` labels; replaced with a `⚙ Chart Options` button opening a non-modal `ChartOptionsDialog`, giving the chart preview maximum vertical space.
+- **Complete Per-Factor Mean Strip & Custom Decimals:** Displayed all X measurement point mean values without stride skipping (auto-rotating vertically for dense X axes) and added a `Mean Decimals` spinbox (`0–6`, e.g. `2 -> 0.04`, `3 -> 0.044`).
+- **Header Start Over Button:** Moved the `Start Over` button to the top header bar next to the Dark/Light theme switcher in both windows.
+- **Cleaner Legends:** Removed `USL`, `LSL`, and `Target` entries from chart legends (including Histogram, where inline badges are shown directly on the spec lines).
+- **Fail SN + Highlight SN Coexistence:** Selecting `Fail SN` rows and `Highlight Unit SN` simultaneously now keeps and highlights both sets together in both Main App and TopSub vs FATP charts.
+- **Interactive Hover Highlight & Arrow Cursor:** Hovering over any unit trajectory in `ChartPreviewView` highlights the line with a crisp overlay + floating `SN` pill and switches the cursor to `ArrowCursor`.
+
 ## v2.4.0 — 2026-12-11
 ### Top-Strip Per-Factor Means, Multi-SN Highlight, TopSub Fail Fix & 3D Scan Model
 - **Top-Strip Per-Factor Means:** Moved all per-point mean values (Vendor Comparison, TopSub vs FATP Boxplot, and `Per Factor` Caption Box option) into a clean non-overlapping header strip above the plot with adaptive stride for dense X points.

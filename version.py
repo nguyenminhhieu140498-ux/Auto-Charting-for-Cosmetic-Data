@@ -3,7 +3,7 @@ from __future__ import annotations
 
 APP_NAME = "Auto Charting for Cosmetic Data"
 APP_SLUG = "Auto-Charting-for-Cosmetic-Data"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 APP_VERSION_TAG = f"v{APP_VERSION}"
 APP_DISPLAY_TITLE = f"{APP_NAME} {APP_VERSION_TAG}"
 APP_AUTHOR = "Hiro Nguyen"

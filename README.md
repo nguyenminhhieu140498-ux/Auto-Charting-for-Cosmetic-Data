@@ -1,22 +1,16 @@
-# Auto Charting for Cosmetic Data (v2.4.0)
+# Auto Charting for Cosmetic Data (v2.5.0)
 
 Cross-platform desktop application (**Windows** and **macOS**) for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, multi-spec charts, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 
-## Key Features (v2.4.0)
+## Key Features (v2.5.0)
 
-- **Top-Strip Per-Factor Mean Values & Collapsible JMP Controls:** Per-factor means render in a clean, non-overlapping header strip above the plot (with adaptive stride for dense X points); `JMPChartControlsBar` collapses/expands to maximize chart preview space.
-- **Scrollable Multi-Unit SN Highlight & Fail SN Search:** Search or enter one or multiple Unit SNs (comma-separated) or check them from a scrollable list to highlight multiple trajectories simultaneously; Fail SN tables include search input + **Show All** / **None** buttons.
-- **Top Sub vs FATP Fail Trajectory Fix & Parity:** Fixed Fail SN selection mapping (`fatp_sn_key` -> `__unit_key`) so Fail Unit Trajectory always plots reliably, with full search, Show All / None, and multi-SN highlight support.
-- **3D Scan Flatness Heatmap Model:** Realistic GOM/ATOS-style 3D scan surface with discrete 14-band Rainbow colormap, rounded chassis silhouette, 4 corner rubber-foot markers on Bottom Case, and hollowed-out **Keyboard & Trackpad cutouts** on Top Case.
-- **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins) vs Bottom Case (12×8 bins), adjust Z Min/Max sliders interactively, and export PNG/PDF.
-- **Flexible Breakdown, Vendor Comparison & Light/Dark Theme:** Row-only / column-only / same-field breakdowns, paired box plots + connected mean curves, Light/Dark mode, `?` help badges, and WYSIWYG exports.
-
-- **Interactive JMP-Style Chart Controls:** Live Y-axis Min/Max, Major Step, Minor Ticks, Pass/Fail/Highlight line colors, Caption Box stats (Mean per factor, N), and click-to-highlight individual units (dimming all others) with WYSIWYG export.
-- **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins, preserving empty trackpad/keyboard cutouts) vs Bottom Case (12×8 bins), switch units or Mean across units, adjust Z Min/Max sliders interactively, and export PNG/PDF.
-- **Flexible Breakdown & Vendor Sync:** Independent vendor filter sync after Auto-Map; supports row-only, column-only, and same-field breakdowns without empty cross-panels; real breakdown field titles in Vendor Commonality tables.
-- **Vendor Comparison & Fail Preview:** Paired box plots + connected mean curves + per-point mean annotations; compact 2-column Fail Unit preview with full 3-column details in exported reports.
-- **Top Sub vs FATP Fleet Parity:** Fuzzy Match + threshold, fixed Vendor/Breakdown faceting, and full v2.3.0 chart controls & theme parity.
-- **UX & Polish:** Light/Dark theme switcher, `?` help badges and step-by-step Quick Start Guide, expanded Insight Raw preview (50×30 + load-more), color-coded status bar, Single Spec auto-fill, and mouse-wheel lock on field dropdowns.
+- **Dedicated Chart Options Popup & Maximized Chart Canvas:** Axis limits, Pass/Fail/Highlight colors, Caption Box stats, and **Mean Decimals (`0–6`)** live in a clean non-modal **Chart Options** popup, freeing vertical space for sharper, larger charts.
+- **Complete Per-Factor Mean Values:** Displays mean values for **every** X measurement point (auto-rotated when dense to prevent overlap) with configurable decimal precision (e.g., `2 -> 0.04`, `3 -> 0.044`).
+- **Side-by-Side Fail SN & Highlight Unit SN Cards:** `Highlight Unit SN` sits directly beside `Fail SN` with balanced proportions; selecting both simultaneously renders both Fail and Highlighted trajectories together.
+- **Interactive Line Hover Highlight & Arrow Cursor:** Moving the mouse over any unit trajectory highlights it with a floating `SN` badge and switches to an arrow cursor for accurate unit selection.
+- **Quick Header Reset & Clean Legends:** `Start Over` sits right beside the Light/Dark theme toggle in the top header; `USL`, `LSL`, and `Target` are omitted from legends since they are annotated directly on the spec lines.
+- **Top Sub vs FATP Fleet Comparison:** Fuzzy Match + threshold, Breakdown faceting, paired box plots, Fail Unit + Highlight trajectories, and full v2.5.0 UI parity.
+- **3D Scan & 2D BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins with hollowed-out Keyboard & Trackpad cutouts in 3D) vs Bottom Case (12×8 bins with rubber-foot markers), adjust Z Min/Max sliders interactively, and export PNG/PDF.
 
 ---
 
@@ -80,7 +74,7 @@ If you want to package a standalone installer that does not require Python on re
   ```bash
   ./build_macos.sh
   ```
-  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.4.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
+  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.5.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
 - **Windows (`.exe` & portable `.zip`):**
   ```bat
   build_windows.bat

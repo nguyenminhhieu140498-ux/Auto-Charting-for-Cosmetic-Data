@@ -220,6 +220,6 @@ def test_ui_v23_features_main_and_topsub(qapp):
     # TopSubComparisonWindow parity
     ts_win = TopSubComparisonWindow(language="en")
     assert hasattr(ts_win, "fuzzy_enabled")
-    assert hasattr(ts_win, "jmp_controls")
+    assert hasattr(ts_win, "chart_options_dialog") and hasattr(ts_win, "highlight_card")
     ts_win.close()
     win.close()
