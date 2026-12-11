@@ -25,8 +25,8 @@ def test_commonality_summary_excludes_blank_groups_and_handles_categoricals():
     })
     summary = vendor_commonality_summary(data, ["A"], "Vendor", "Family", usl=.1, lsl=-.3)
     assert "(blank)" not in summary["Vendor"].tolist()
-    assert set(summary.columns) >= {"Vendor", "Breakdown", "Fail N", "Pass N", "Fail % of Total", "Pass % of Total"}
-    evw_byd = summary[(summary.Vendor == "EVW") & (summary.Breakdown == "BYD")].iloc[0]
+    assert set(summary.columns) >= {"Vendor", "Family", "Fail N", "Pass N", "Fail % of Total", "Pass % of Total"}
+    evw_byd = summary[(summary.Vendor == "EVW") & (summary.Family == "BYD")].iloc[0]
     assert evw_byd["Pass N"] == 1
     assert evw_byd["Fail N"] == 0
 

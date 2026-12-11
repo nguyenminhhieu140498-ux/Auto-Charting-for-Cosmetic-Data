@@ -14,6 +14,7 @@ MODULES = (
     "chart_viewer.py",
     "ui_shared.py",
     "topsub_comparison_window.py",
+    "flatness_heatmap.py",
     "auto_charting_app.py",
     "engineering_charts.py",
     "engineering_chart_analyzer.py",

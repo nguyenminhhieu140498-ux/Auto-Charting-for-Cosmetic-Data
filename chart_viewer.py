@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from io import BytesIO
 
+import numpy as np
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
+    QPoint,
     QPointF,
     QRectF,
     Qt,
@@ -14,21 +16,30 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
     QFrame,
     QGraphicsOpacityEffect,
     QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsView,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
+
+from cosmetic_charts import ChartStyleOptions
+from i18n import DEFAULT_LANGUAGE, tr
 
 
 def figure_to_pixmap(figure, dpi: int = 180) -> QPixmap:
     """Rasterize a Matplotlib Figure into a crisp high-DPI QPixmap."""
     buf = BytesIO()
-    figure.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor="#ffffff")
+    figure.savefig(buf, format="png", dpi=dpi, bbox_inches="tight", facecolor=figure.get_facecolor())
     data = buf.getvalue()
     image = QImage.fromData(data, "PNG")
     return QPixmap.fromImage(image)
@@ -71,9 +82,10 @@ class _SmoothPixmapItem(QGraphicsPixmapItem):
 
 
 class ChartPreviewView(QGraphicsView):
-    """Hardware-friendly QGraphicsView chart viewer with buttery zoom, pan & Fit-to-Frame."""
+    """Hardware-friendly QGraphicsView chart viewer with buttery zoom, pan, Fit-to-Frame & unit click hit-test."""
 
     zoomChanged = Signal(float, bool)  # (zoom_ratio, is_fit_mode)
+    unitClicked = Signal(str)  # Emits unit SN when clicked, or "" on background click
 
     MIN_SCALE = 0.12
     MAX_SCALE = 6.0
@@ -90,6 +102,10 @@ class ChartPreviewView(QGraphicsView):
         self._stretch_y: float = 1.0
         self._zoom_anchor_scene: QPointF | None = None
         self._zoom_anchor_view: QPointF | None = None
+        self._figure = None
+        self._figure_dpi: int = 180
+        self._tight_bbox_px: tuple[float, float, float, float] | None = None
+        self._press_pos: QPoint | None = None
 
         self.setRenderHints(
             QPainter.RenderHint.Antialiasing
@@ -148,12 +164,38 @@ class ChartPreviewView(QGraphicsView):
         self._zoom_anim.stop()
         self._scene.clear()
         self._pixmap_item = None
+        self._figure = None
+        self._tight_bbox_px = None
         self._current_scale = 1.0
         self._target_scale = 1.0
         self.resetTransform()
         self._empty_overlay.show()
         self._position_overlay()
         self.zoomChanged.emit(1.0, self._fit_mode)
+
+    def set_figure(self, figure, dpi: int = 180, *, animate: bool = True) -> None:
+        """Render Figure to pixmap and store hit-test geometry for interactive unit selection."""
+        self._figure = figure
+        self._figure_dpi = dpi
+        pixmap = figure_to_pixmap(figure, dpi=dpi)
+        self._tight_bbox_px = None
+        try:
+            canvas = figure.canvas
+            if canvas is not None:
+                canvas.draw()
+                renderer = canvas.get_renderer()
+                tb = figure.get_tightbbox(renderer)
+                if tb is not None:
+                    pad_px = 0.1 * dpi
+                    self._tight_bbox_px = (
+                        tb.x0 * dpi - pad_px,
+                        tb.y0 * dpi - pad_px,
+                        tb.x1 * dpi + pad_px,
+                        tb.y1 * dpi + pad_px,
+                    )
+        except Exception:
+            self._tight_bbox_px = None
+        self.set_pixmap(pixmap, animate=animate)
 
     def set_pixmap(self, pixmap: QPixmap, *, animate: bool = True) -> None:
         self._zoom_anim.stop()
@@ -338,6 +380,82 @@ class ChartPreviewView(QGraphicsView):
             self.fit_to_frame(animated=True)
         event.accept()
 
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.pos()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self._press_pos is not None and self.has_chart:
+            if (event.pos() - self._press_pos).manhattanLength() <= 5:
+                scene_pt = self.mapToScene(event.pos())
+                hit_sn = self._hit_test_unit(scene_pt)
+                if hit_sn is not None:
+                    self.unitClicked.emit(hit_sn)
+        self._press_pos = None
+
+    def _hit_test_unit(self, scene_pt: QPointF) -> str | None:
+        """Map scene click coordinates to Matplotlib display pixels and find nearest Line2D with _unit_sn."""
+        if self._figure is None or self._pixmap_item is None:
+            return None
+        pix = self._pixmap_item.pixmap()
+        pw, ph = float(pix.width()), float(pix.height())
+        if pw <= 0 or ph <= 0:
+            return None
+        sx, sy = scene_pt.x(), scene_pt.y()
+        if sx < 0 or sy < 0 or sx > pw or sy > ph:
+            return None
+
+        try:
+            fig_w_px, fig_h_px = self._figure.canvas.get_width_height()
+            if self._tight_bbox_px is not None:
+                x0, y0, x1, y1 = self._tight_bbox_px
+                tw = max(1.0, x1 - x0)
+                th = max(1.0, y1 - y0)
+                disp_x = (sx / pw) * tw + x0
+                disp_y = ((ph - sy) / ph) * th + y0
+                ratio = float(self._figure.dpi) / float(self._figure_dpi or 180)
+                mx = disp_x * ratio
+                my = disp_y * ratio
+            else:
+                mx = (sx / pw) * fig_w_px
+                my = ((ph - sy) / ph) * fig_h_px
+        except Exception:
+            return None
+
+        best_sn: str | None = None
+        best_dist = 9.0
+        for ax in self._figure.axes:
+            if not ax.get_visible():
+                continue
+            for line in ax.lines:
+                sn = getattr(line, "_unit_sn", None)
+                if not sn:
+                    continue
+                try:
+                    xdata = np.asarray(line.get_xdata(), dtype=float)
+                    ydata = np.asarray(line.get_ydata(), dtype=float)
+                    valid = np.isfinite(xdata) & np.isfinite(ydata)
+                    if valid.sum() < 2:
+                        continue
+                    pts = ax.transData.transform(np.column_stack([xdata[valid], ydata[valid]]))
+                    p1 = pts[:-1]
+                    p2 = pts[1:]
+                    seg = p2 - p1
+                    seg_len2 = np.sum(seg * seg, axis=1)
+                    seg_len2 = np.where(seg_len2 < 1e-9, 1.0, seg_len2)
+                    t = np.clip(np.sum((np.array([mx, my]) - p1) * seg, axis=1) / seg_len2, 0.0, 1.0)
+                    proj = p1 + t[:, None] * seg
+                    dists = np.hypot(proj[:, 0] - mx, proj[:, 1] - my)
+                    d_min = float(np.min(dists))
+                    if d_min < best_dist:
+                        best_dist = d_min
+                        best_sn = str(sn)
+                except Exception:
+                    continue
+        return best_sn if best_sn is not None else ""
+
     def viewportEvent(self, event) -> bool:
         if event.type() == QEvent.Type.NativeGesture and self.has_chart:
             if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
@@ -347,3 +465,193 @@ class ChartPreviewView(QGraphicsView):
                     self.zoom_by(factor, animated=False, anchor_view_pos=event.position())
                     return True
         return super().viewportEvent(event)
+
+
+class JMPChartControlsBar(QFrame):
+    """Interactive JMP-style axis, color, caption-box, and unit-highlight toolbar."""
+
+    styleChanged = Signal()
+
+    def __init__(self, lang: str = DEFAULT_LANGUAGE, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("jmpControlsCard")
+        self._lang = lang
+        self._pass_color = "#3b82f6"
+        self._fail_color = "#dc2626"
+        self._hl_color = "#f59e0b"
+        self._highlighted_unit: str | None = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 6, 8, 6)
+        root.setSpacing(5)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+        self.lbl_ymin = QLabel("Y Min:")
+        self.y_min_edit = QLineEdit()
+        self.y_min_edit.setMaximumWidth(64)
+        self.y_min_edit.setPlaceholderText("Auto")
+
+        self.lbl_ymax = QLabel("Y Max:")
+        self.y_max_edit = QLineEdit()
+        self.y_max_edit.setMaximumWidth(64)
+        self.y_max_edit.setPlaceholderText("Auto")
+
+        self.lbl_ystep = QLabel("Y Step:")
+        self.y_step_edit = QLineEdit()
+        self.y_step_edit.setMaximumWidth(60)
+        self.y_step_edit.setPlaceholderText("Auto")
+
+        self.lbl_minor = QLabel("Minor:")
+        self.y_minor_spin = QSpinBox()
+        self.y_minor_spin.setRange(0, 10)
+        self.y_minor_spin.setValue(0)
+        self.y_minor_spin.setMaximumWidth(52)
+
+        self.btn_pass_color = QPushButton("Pass Color")
+        self.btn_fail_color = QPushButton("Fail Color")
+        self.btn_hl_color = QPushButton("Highlight Color")
+        self._update_color_btn(self.btn_pass_color, self._pass_color)
+        self._update_color_btn(self.btn_fail_color, self._fail_color)
+        self._update_color_btn(self.btn_hl_color, self._hl_color)
+        self.btn_pass_color.clicked.connect(lambda: self._pick_color("pass"))
+        self.btn_fail_color.clicked.connect(lambda: self._pick_color("fail"))
+        self.btn_hl_color.clicked.connect(lambda: self._pick_color("hl"))
+
+        self.btn_apply = QPushButton("Apply")
+        self.btn_apply.setObjectName("primaryBtn")
+        self.btn_reset = QPushButton("Reset")
+        self.btn_apply.clicked.connect(self.styleChanged.emit)
+        self.btn_reset.clicked.connect(self.reset_style)
+
+        for w in (
+            self.lbl_ymin, self.y_min_edit,
+            self.lbl_ymax, self.y_max_edit,
+            self.lbl_ystep, self.y_step_edit,
+            self.lbl_minor, self.y_minor_spin,
+            self.btn_pass_color, self.btn_fail_color, self.btn_hl_color,
+        ):
+            row1.addWidget(w)
+        row1.addStretch(1)
+        row1.addWidget(self.btn_apply)
+        row1.addWidget(self.btn_reset)
+        root.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.lbl_caption = QLabel("Caption Box:")
+        self.lbl_caption.setStyleSheet("font-weight: 700;")
+        row2.addWidget(self.lbl_caption)
+
+        self._stat_checks: dict[str, QCheckBox] = {}
+        for stat in ("Mean", "N", "Std Dev", "Min", "Max", "Fail %"):
+            cb = QCheckBox(stat)
+            cb.stateChanged.connect(lambda *_: self.styleChanged.emit())
+            self._stat_checks[stat] = cb
+            row2.addWidget(cb)
+
+        row2.addStretch(1)
+        self.lbl_hl_unit = QLabel("")
+        self.lbl_hl_unit.setStyleSheet("font-weight: 700; color: #d97706;")
+        self.btn_clear_hl = QPushButton("Clear Highlight")
+        self.btn_clear_hl.setVisible(False)
+        self.btn_clear_hl.clicked.connect(self.clear_highlight)
+        row2.addWidget(self.lbl_hl_unit)
+        row2.addWidget(self.btn_clear_hl)
+        root.addLayout(row2)
+        self.apply_language(lang)
+
+    def apply_language(self, lang: str) -> None:
+        self._lang = lang
+        self.lbl_ymin.setText(tr("jmp_ymin", lang))
+        self.lbl_ymax.setText(tr("jmp_ymax", lang))
+        self.lbl_ystep.setText(tr("jmp_ystep", lang))
+        self.lbl_minor.setText(tr("jmp_minor", lang))
+        self.btn_pass_color.setText(tr("jmp_pass_color", lang))
+        self.btn_fail_color.setText(tr("jmp_fail_color", lang))
+        self.btn_hl_color.setText(tr("jmp_hl_color", lang))
+        self.btn_apply.setText(tr("jmp_apply", lang))
+        self.btn_reset.setText(tr("jmp_reset", lang))
+        self.lbl_caption.setText(tr("jmp_caption", lang))
+        self.btn_clear_hl.setText(tr("jmp_clear_hl", lang))
+        if self._highlighted_unit:
+            self.lbl_hl_unit.setText(tr("jmp_hl_unit", lang, sn=self._highlighted_unit))
+
+    @staticmethod
+    def _update_color_btn(btn: QPushButton, hex_color: str) -> None:
+        btn.setStyleSheet(f"border-left: 6px solid {hex_color}; padding-left: 6px;")
+
+    def _pick_color(self, kind: str) -> None:
+        cur = self._pass_color if kind == "pass" else (self._fail_color if kind == "fail" else self._hl_color)
+        chosen = QColorDialog.getColor(QColor(cur), self)
+        if not chosen.isValid():
+            return
+        hex_c = chosen.name()
+        if kind == "pass":
+            self._pass_color = hex_c
+            self._update_color_btn(self.btn_pass_color, hex_c)
+        elif kind == "fail":
+            self._fail_color = hex_c
+            self._update_color_btn(self.btn_fail_color, hex_c)
+        else:
+            self._hl_color = hex_c
+            self._update_color_btn(self.btn_hl_color, hex_c)
+        self.styleChanged.emit()
+
+    def set_highlighted_unit(self, sn: str | None) -> None:
+        sn_clean = str(sn).strip() if sn else ""
+        self._highlighted_unit = sn_clean or None
+        if self._highlighted_unit:
+            self.lbl_hl_unit.setText(tr("jmp_hl_unit", self._lang, sn=self._highlighted_unit))
+            self.btn_clear_hl.setVisible(True)
+        else:
+            self.lbl_hl_unit.setText("")
+            self.btn_clear_hl.setVisible(False)
+
+    def clear_highlight(self) -> None:
+        self.set_highlighted_unit(None)
+        self.styleChanged.emit()
+
+    def reset_style(self) -> None:
+        self.y_min_edit.clear()
+        self.y_max_edit.clear()
+        self.y_step_edit.clear()
+        self.y_minor_spin.setValue(0)
+        self._pass_color = "#3b82f6"
+        self._fail_color = "#dc2626"
+        self._hl_color = "#f59e0b"
+        self._update_color_btn(self.btn_pass_color, self._pass_color)
+        self._update_color_btn(self.btn_fail_color, self._fail_color)
+        self._update_color_btn(self.btn_hl_color, self._hl_color)
+        for cb in self._stat_checks.values():
+            cb.blockSignals(True)
+            cb.setChecked(False)
+            cb.blockSignals(False)
+        self.set_highlighted_unit(None)
+        self.styleChanged.emit()
+
+    @staticmethod
+    def _opt_float(edit: QLineEdit) -> float | None:
+        txt = edit.text().strip()
+        if not txt:
+            return None
+        try:
+            v = float(txt)
+            return v if np.isfinite(v) else None
+        except ValueError:
+            return None
+
+    def to_style_options(self, theme: str = "light") -> ChartStyleOptions:
+        stats = tuple(k for k, cb in self._stat_checks.items() if cb.isChecked())
+        return ChartStyleOptions(
+            y_min=self._opt_float(self.y_min_edit),
+            y_max=self._opt_float(self.y_max_edit),
+            y_major_step=self._opt_float(self.y_step_edit),
+            y_minor_ticks=int(self.y_minor_spin.value()),
+            pass_color=self._pass_color,
+            fail_color=self._fail_color,
+            highlight_color=self._hl_color,
+            caption_stats=stats,
+            highlighted_unit=self._highlighted_unit,
+            theme=theme,
+        )

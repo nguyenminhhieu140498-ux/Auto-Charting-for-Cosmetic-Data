@@ -5,16 +5,22 @@ import math
 import pandas as pd
 
 
-def preview_insight_raw_rows(file_path, sheet_name, max_rows: int = 12) -> tuple[list[list[str]], int]:
+def preview_insight_raw_rows(
+    file_path,
+    sheet_name,
+    max_rows: int = 50,
+    max_cols: int = 30,
+) -> tuple[list[list[str]], int]:
     """Return preview rows (1-based row previews) and auto-detected 1-based header row."""
     raw = pd.read_excel(file_path, sheet_name=sheet_name, header=None, nrows=max_rows, dtype=object)
     rows: list[list[str]] = []
     suggested_row = 2
     found_sn = False
+    col_limit = min(int(max_cols), raw.shape[1]) if raw.shape[1] else 0
     for r_idx in range(len(raw)):
         vals = [
             "" if pd.isna(v) else str(v).strip()
-            for v in raw.iloc[r_idx, :min(8, raw.shape[1])].tolist()
+            for v in raw.iloc[r_idx, :col_limit].tolist()
         ]
         rows.append(vals)
         if not found_sn:

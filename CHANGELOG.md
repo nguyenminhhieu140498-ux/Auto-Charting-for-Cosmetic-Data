@@ -3,6 +3,15 @@
 All notable changes to **Auto Charting for Cosmetic Data** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.3.0 — 2026-12-11
+### Interactive JMP Controls, Flatness Heatmap, Dark Mode & TopSub Parity
+- **Vendor Breakdown Sync & Flexible Faceting:** Independent vendor/breakdown filter refresh preserving user selections across auto-map; supports row-only, column-only, and same-field breakdowns without empty cross-panels.
+- **Interactive JMP Chart Preview:** Added `JMPChartControlsBar` (Y Min/Max, Major Step, Minor Ticks, Pass/Fail/Highlight colors, Caption Box stats) and click-to-highlight unit lines with dimming of other units.
+- **Flatness Heatmap Mode (`flatness_heatmap.py`):** Dedicated Top Case / Bottom Case flatness heatmap workspace supporting CMM `:BEGIN/:END` raw data (UTF-16/UTF-8 `.xls`/`.txt`/`.csv`/`.xlsx`), JMP `.jrp` scripts, 2D grids, XYZ, and multi-unit tables; auto-detects Top Case (6×8 bins, preserving empty cutouts) vs Bottom Case (12×8 bins), JMP Blue-Gray-Red colormap, interactive Z-height sliders, X/Y bin controls, contours, and 3D surface view.
+- **Vendor Comparison & Commonality:** Paired box plots + connected mean curves + per-point mean annotations on Vendor Comparison Chart; real field titles in Vendor Commonality summary; compact 2-column Fail Unit preview with full 3-column details in exports.
+- **TopSub vs FATP Parity:** Added Fuzzy Match + threshold, fixed Vendor/Breakdown faceting, and synced all v2.3.0 enhancements.
+- **UX & Polish:** Light/Dark theme switcher, `?` help badges and step-by-step Quick Start Guide, expanded Insight Raw preview (50×30 + load-more), color-coded status bar, Single Spec auto-fill, and mouse-wheel lock on field dropdowns.
+
 ## v2.2.0 — 2026-12-10
 ### Cross-Platform ZIP/Venv Support, Bug Fixes & Precision UI Redesign
 - **Python 3.10–3.15 & pandas 3.x Wheel Fix:** Updated `requirements.txt` (`pandas>=2.2,<4`, `pytest>=8`, `Pillow>=10.0`) so Windows and macOS users on Python 3.10–3.15 install prebuilt binary wheels cleanly without C/Meson compiler errors.

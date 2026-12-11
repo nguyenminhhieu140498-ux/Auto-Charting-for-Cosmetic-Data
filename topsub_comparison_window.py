@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -42,7 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from chart_viewer import ChartPreviewView, figure_to_pixmap
+from chart_viewer import ChartPreviewView, JMPChartControlsBar, figure_to_pixmap
 from cosmetic_charts import (
     SPEC_COLUMNS,
     _norm_key,
@@ -59,6 +60,7 @@ from cosmetic_charts import (
     export_pdf_report,
     export_pptx_report,
     fail_sn_list,
+    fail_sn_summary_table,
     numeric_columns,
     pair_measurement_columns,
     read_build_matrix_sheet,
@@ -73,12 +75,18 @@ from i18n import DEFAULT_LANGUAGE, LANGUAGES, tr
 from insight_raw_reader import extract_insight_raw_limits, preview_insight_raw_rows
 from ui_shared import (
     ExportOptionsDialog,
+    GuidedTourDialog,
+    HelpBadge,
     InsightHeaderDialog,
     MultiSheetDialog,
     TableZoomFilter,
     apply_app_theme,
+    disable_wheel_on_combos,
     filter_vendor_breakdown_fields,
     fit_window_to_screen,
+    get_current_theme,
+    set_app_theme,
+    set_status_message,
 )
 from version import APP_AUTHOR, APP_NAME, APP_VERSION_TAG
 
@@ -138,7 +146,10 @@ class TopSubComparisonWindow(QMainWindow):
         self._fail_selection_ready: bool = False
         self._build_context: dict | None = None
 
+        self._last_vendor_col = ""
+        self._last_facet_col = ""
         self._build_ui()
+        disable_wheel_on_combos(self)
         self._apply_language()
         self._spec_mode_changed()
 
@@ -174,6 +185,12 @@ class TopSubComparisonWindow(QMainWindow):
         h_layout.addLayout(t_row)
 
         h_layout.addStretch(1)
+        self.btn_theme = QPushButton()
+        self.btn_theme.clicked.connect(self.toggle_theme)
+        self.btn_guide = QPushButton()
+        self.btn_guide.clicked.connect(self.open_guided_tour)
+        h_layout.addWidget(self.btn_theme)
+        h_layout.addWidget(self.btn_guide)
         self.lang_label = QLabel()
         self.lang_combo = QComboBox()
         for code, display in LANGUAGES:
@@ -278,14 +295,30 @@ class TopSubComparisonWindow(QMainWindow):
         for internal_mode, _ in DUPLICATE_MODES:
             self.duplicate_mode.addItem(internal_mode, internal_mode)
 
+        fuzzy_row = QHBoxLayout()
+        self.fuzzy_enabled = QCheckBox()
+        self.fuzzy_threshold = QSpinBox()
+        self.fuzzy_threshold.setRange(50, 100)
+        self.fuzzy_threshold.setValue(90)
+        self.fuzzy_threshold.setSuffix("%")
+        self.fuzzy_threshold.setFixedWidth(74)
+        fuzzy_row.addWidget(self.fuzzy_enabled, 1)
+        fuzzy_row.addWidget(self.fuzzy_threshold)
+
         self.btn_bridge = QPushButton()
         self.btn_bridge.setObjectName("primaryButton")
         self.btn_bridge.clicked.connect(self.run_bridging)
 
+        self.help_bridge = HelpBadge("", "", self)
+        hdr_hb = QHBoxLayout()
+        hdr_hb.addStretch(1)
+        hdr_hb.addWidget(self.help_bridge)
+        f1.addRow(hdr_hb)
         f1.addRow(self.lbl_ts_sn, self.ts_sn_col)
         f1.addRow(self.lbl_map_tc, self.map_tc_col)
         f1.addRow(self.lbl_map_unit, self.map_unit_col)
         f1.addRow(self.lbl_fatp_sn, self.fatp_sn_col)
+        f1.addRow(fuzzy_row)
         f1.addRow(self.lbl_dup_mode, self.duplicate_mode)
         f1.addRow(self.lbl_bm_cfg, self.bm_cfg_col)
         f1.addRow(self.btn_bridge)
@@ -456,8 +489,8 @@ class TopSubComparisonWindow(QMainWindow):
         self.btn_auto_fill_specs.setObjectName("accentSecondary")
         self.btn_auto_fill_specs.clicked.connect(self.auto_fill_sheet_specs)
         self.btn_auto_fill_specs.setVisible(False)
-        mf.addWidget(self.btn_auto_fill_specs)
         s4.addWidget(self.multi_spec_box)
+        s4.addWidget(self.btn_auto_fill_specs)
         cl.addWidget(self.grp_specs)
 
         # Card 5: Build & Export
@@ -587,8 +620,13 @@ class TopSubComparisonWindow(QMainWindow):
         tb_wrap.addLayout(tb_stretch)
         cc_layout.addWidget(chart_toolbar)
 
+        self.jmp_controls = JMPChartControlsBar(self._lang, self)
+        self.jmp_controls.styleChanged.connect(self._on_jmp_style_changed)
+        cc_layout.addWidget(self.jmp_controls)
+
         self.chart_view = ChartPreviewView(self)
         self.chart_view.zoomChanged.connect(self._on_zoom_changed)
+        self.chart_view.unitClicked.connect(self._on_unit_clicked)
         cc_layout.addWidget(self.chart_view, 1)
         self.preview_splitter.addWidget(chart_card)
 
@@ -660,8 +698,8 @@ class TopSubComparisonWindow(QMainWindow):
         body_layout.addLayout(status_row)
         root.addWidget(body_wrap, 1)
 
-        self.vendor_column.currentTextChanged.connect(self._refresh_filters)
-        self.facet_column.currentTextChanged.connect(self._refresh_filters)
+        self.vendor_column.currentTextChanged.connect(self._refresh_vendor_filter)
+        self.facet_column.currentTextChanged.connect(self._refresh_facet_filter)
         self.single_mode.toggled.connect(self._spec_mode_changed)
         self.multi_mode.toggled.connect(self._spec_mode_changed)
 
@@ -691,6 +729,11 @@ class TopSubComparisonWindow(QMainWindow):
     def _apply_language(self) -> None:
         self.setWindowTitle(f"{self._t('ts_window_title')} — {APP_VERSION_TAG}")
         self.title_label.setText(self._t("ts_window_title"))
+        self.btn_theme.setText(self._t("btn_theme_dark") if get_current_theme() == "light" else self._t("btn_theme_light"))
+        self.btn_guide.setText(self._t("btn_guide"))
+        self.jmp_controls.apply_language(self._lang)
+        self.help_bridge.set_help(self._t("ts_sec_bridge"), self._t("help_sec_data"))
+        self.fuzzy_enabled.setText(self._t("fuzzy_enable"))
         self.lang_label.setText(self._t("language_label"))
         self.btn_open_topsub.setText(self._t("ts_open_topsub"))
         self.btn_open_fatp.setText(self._t("ts_open_fatp"))
@@ -791,14 +834,38 @@ class TopSubComparisonWindow(QMainWindow):
         else:
             self.page_label.setText(self._t("chart_page_empty"))
 
-    def _progress(self, value: int, message: str) -> None:
+    def toggle_theme(self) -> None:
+        nxt = "dark" if get_current_theme() == "light" else "light"
+        set_app_theme(nxt, QApplication.instance())
+        self.btn_theme.setText(self._t("btn_theme_dark") if nxt == "light" else self._t("btn_theme_light"))
+        self._rerender_all_charts()
+
+    def open_guided_tour(self) -> None:
+        steps = [
+            (self._t("ts_sec_bridge"), self._t("help_sec_data")),
+            (self._t("sec_grouping"), self._t("help_sec_vendor")),
+            (self._t("ts_sec_points"), self._t("help_sec_charts")),
+            (self._t("sec_specs"), self._t("help_sec_spec")),
+            (self._t("sec_actions"), self._t("help_sec_export")),
+        ]
+        GuidedTourDialog(steps, title=self._t("btn_guide"), parent=self).exec()
+
+    def _on_jmp_style_changed(self) -> None:
+        self._rerender_all_charts()
+
+    def _on_unit_clicked(self, sn: str) -> None:
+        self.jmp_controls.set_highlighted_unit(sn or None)
+        self._rerender_all_charts()
+
+    def _progress(self, value: int, message: str, *, level: str | None = None) -> None:
         self.progress.setValue(value)
-        self.status.setText(message)
+        resolved = level or ("ok" if value >= 100 else "info")
+        set_status_message(self.status, message, resolved)
         QApplication.processEvents()
 
     def _error(self, message: str) -> None:
         self.progress.setValue(0)
-        self.status.setText(f"ERROR — {message}")
+        set_status_message(self.status, f"ERROR — {message}", "error")
         QMessageBox.critical(self, self._t("error_title"), message)
 
     # ── File Loaders ────────────────────────────────────────────────────────
@@ -829,8 +896,14 @@ class TopSubComparisonWindow(QMainWindow):
         if template == "Fleet Data - PE Format":
             frame, limits, _ = read_measurement_sheet(path, sheet, return_limits=True)
         else:
-            prev_rows, suggested = preview_insight_raw_rows(path, sheet)
-            hdr_dlg = InsightHeaderDialog(prev_rows, suggested, self._lang, self)
+            prev_rows, suggested = preview_insight_raw_rows(path, sheet, max_rows=50, max_cols=30)
+            hdr_dlg = InsightHeaderDialog(
+                prev_rows,
+                suggested,
+                self._lang,
+                self,
+                load_more_cb=lambda n: preview_insight_raw_rows(path, sheet, max_rows=n, max_cols=30)[0],
+            )
             if hdr_dlg.exec() != QDialog.DialogCode.Accepted:
                 return None
             hdr = hdr_dlg.header_row()
@@ -944,6 +1017,8 @@ class TopSubComparisonWindow(QMainWindow):
                 dup_mode=dup_mode,
                 bm_df=self.bm_data,
                 bm_config_col=self.bm_cfg_col.currentText() or None,
+                fuzzy=self.fuzzy_enabled.isChecked(),
+                fuzzy_threshold=self.fuzzy_threshold.value(),
             )
             self.topsub_paired = res["topsub_paired"]
             self.fatp_paired = res["fatp_paired"]
@@ -958,10 +1033,21 @@ class TopSubComparisonWindow(QMainWindow):
             self._populate_field_combos()
             self._refresh_auto_fill_visibility()
             s = res["summary"]
-            self._progress(
-                100,
-                self._t("ts_status_bridged", paired=s["paired_units"], ts_n=s["topsub_rows"], fatp_n=s["fatp_rows"], pts=len(self._paired_points)),
-            )
+            if s["paired_units"] == 0:
+                self._progress(100, self._t("status_mapping_zero"), level="error")
+            else:
+                self._progress(
+                    100,
+                    self._t(
+                        "ts_status_bridged_fuzzy",
+                        paired=s["paired_units"],
+                        ts_n=s["topsub_rows"],
+                        fatp_n=s["fatp_rows"],
+                        fuzzy=s.get("fuzzy_matches", 0),
+                        pts=len(self._paired_points),
+                    ),
+                    level="ok",
+                )
         except Exception as exc:
             self._error(str(exc))
 
@@ -982,21 +1068,42 @@ class TopSubComparisonWindow(QMainWindow):
             "",
         )
         self._set_combo(self.facet_column, b_eligible, prev_b if prev_b in b_eligible else auto_b)
-        self._refresh_filters()
+        self._refresh_vendor_filter()
+        self._refresh_facet_filter()
 
-    def _refresh_filters(self, *_) -> None:
+    def _refresh_single_filter(self, widget: QListWidget, col: str, prev_col_attr: str) -> None:
         if self.fatp_paired is None:
             return
-        for widget, col in ((self.vendor_values, self.vendor_column.currentText()), (self.facet_values, self.facet_column.currentText())):
-            widget.clear()
-            if col and col in self.fatp_paired:
-                vals = sorted(self.fatp_paired[col].astype("object").where(self.fatp_paired[col].notna(), "(blank)").astype(str).unique())
-                has_non_blank = any(v != "(blank)" for v in vals)
-                for v in vals:
-                    it = QListWidgetItem(v)
-                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        prev_col = getattr(self, prev_col_attr, "")
+        prev_states: dict[str, Qt.CheckState] = {}
+        if col == prev_col and widget.count() > 0:
+            for i in range(widget.count()):
+                it = widget.item(i)
+                prev_states[it.text()] = it.checkState()
+        setattr(self, prev_col_attr, col)
+
+        widget.clear()
+        if col and col in self.fatp_paired:
+            vals = sorted(self.fatp_paired[col].astype("object").where(self.fatp_paired[col].notna(), "(blank)").astype(str).unique())
+            has_non_blank = any(v != "(blank)" for v in vals)
+            for v in vals:
+                it = QListWidgetItem(v)
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                if v in prev_states:
+                    it.setCheckState(prev_states[v])
+                else:
                     it.setCheckState(Qt.CheckState.Unchecked if (v == "(blank)" and has_non_blank) else Qt.CheckState.Checked)
-                    widget.addItem(it)
+                widget.addItem(it)
+
+    def _refresh_vendor_filter(self, *_) -> None:
+        self._refresh_single_filter(self.vendor_values, self.vendor_column.currentText(), "_last_vendor_col")
+
+    def _refresh_facet_filter(self, *_) -> None:
+        self._refresh_single_filter(self.facet_values, self.facet_column.currentText(), "_last_facet_col")
+
+    def _refresh_filters(self, *_) -> None:
+        self._refresh_vendor_filter()
+        self._refresh_facet_filter()
 
     @staticmethod
     def _check_all_list(widget: QListWidget, checked: bool) -> None:
@@ -1055,7 +1162,7 @@ class TopSubComparisonWindow(QMainWindow):
     # ── Specs ───────────────────────────────────────────────────────────────
     def _refresh_auto_fill_visibility(self) -> None:
         has_limits = bool(self._fatp_limits or self._topsub_limits)
-        self.btn_auto_fill_specs.setVisible(self.multi_mode.isChecked() and has_limits)
+        self.btn_auto_fill_specs.setVisible(has_limits)
 
     def _spec_mode_changed(self, *_) -> None:
         multi = self.multi_mode.isChecked()
@@ -1095,15 +1202,26 @@ class TopSubComparisonWindow(QMainWindow):
             elif ts_col in self._topsub_limits:
                 merged_limits[lbl] = self._topsub_limits[ts_col]
         rows = build_spec_rows_from_sheet_limits(labels, merged_limits)
-        self.spec_table.setRowCount(0)
         if not rows:
-            self._progress(0, self._t("status_no_sheet_specs"))
+            self._progress(0, self._t("status_no_sheet_specs"), level="warning")
             return
+        if not self.multi_mode.isChecked():
+            first = rows[0]
+            self.usl.setText("" if first.get("USL", "") == "" else str(first["USL"]))
+            self.target.setText("" if first.get("Target", "") == "" else str(first["Target"]))
+            self.lsl.setText("" if first.get("LSL", "") == "" else str(first["LSL"]))
+            self._progress(
+                100,
+                self._t("status_auto_filled_single", usl=self.usl.text() or "—", target=self.target.text() or "—", lsl=self.lsl.text() or "—"),
+                level="ok",
+            )
+            return
+        self.spec_table.setRowCount(0)
         self.spec_table.setRowCount(len(rows))
         for r, rec in enumerate(rows):
             for c, cname in enumerate(SPEC_COLUMNS):
                 self.spec_table.setItem(r, c, QTableWidgetItem(str(rec.get(cname, ""))))
-        self._progress(100, self._t("status_auto_filled_specs", count=len(rows)))
+        self._progress(100, self._t("status_auto_filled_specs", count=len(rows)), level="ok")
 
     def import_specs(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, self._t("import_csv"), "", "CSV (*.csv)")
@@ -1205,12 +1323,12 @@ class TopSubComparisonWindow(QMainWindow):
 
             vendor = self.vendor_column.currentText()
             facet = self.facet_column.currentText()
+            vsel = self.checked(self.vendor_values) if (vendor and vendor in self.fatp_paired) else None
+            fsel = self.checked(self.facet_values) if (facet and facet in self.fatp_paired) else None
             mask = pd.Series(True, index=self.fatp_paired.index)
-            if vendor and vendor in self.fatp_paired:
-                vsel = self.checked(self.vendor_values)
+            if vendor and vendor in self.fatp_paired and vsel is not None:
                 mask &= self.fatp_paired[vendor].astype("object").where(self.fatp_paired[vendor].notna(), "(blank)").astype(str).isin(vsel)
-            if facet and facet in self.fatp_paired:
-                fsel = self.checked(self.facet_values)
+            if facet and facet in self.fatp_paired and fsel is not None:
                 mask &= self.fatp_paired[facet].astype("object").where(self.fatp_paired[facet].notna(), "(blank)").astype(str).isin(fsel)
 
             fatp_filt = self.fatp_paired.loc[mask].copy().reset_index(drop=True)
@@ -1246,13 +1364,17 @@ class TopSubComparisonWindow(QMainWindow):
                 "spec_mode": spec_mode,
                 "all_fail_sns": all_fail_sns,
                 "chart_names": chart_names,
+                "vendor": vendor,
+                "facet": facet,
+                "vendor_values": vsel,
+                "facet_values": fsel,
             }
             self._chart_names = chart_names
             self._page = 0
 
             self._show_table(self.summary_table, self._last_summary)
             self._fail_selection_ready = False
-            self._show_table(self.fail_table, self._last_failures)
+            self._show_table(self.fail_table, fail_sn_summary_table(self._last_failures))
             self.fail_table.clearSelection()
             self._fail_selection_ready = True
 
@@ -1301,6 +1423,7 @@ class TopSubComparisonWindow(QMainWindow):
         sel_fails = self._selected_fail_sns()
         fail_sns = sel_fails if sel_fails else ctx["all_fail_sns"]
 
+        style_opts = self.jmp_controls.to_style_options(get_current_theme())
         figures: dict[str, Figure] = {}
         for cname in ctx["chart_names"]:
             fig = Figure(figsize=(14, 7.6), dpi=160)
@@ -1310,6 +1433,11 @@ class TopSubComparisonWindow(QMainWindow):
                     specs=ctx["specs"], usl=ctx["usl"], target=ctx["target"], lsl=ctx["lsl"],
                     spec_mode=ctx["spec_mode"], figure=fig, lang=self._lang,
                     stretch_x=self._stretch_x, stretch_y=self._stretch_y,
+                    vendor_column=ctx.get("vendor", ""),
+                    facet_column=ctx.get("facet", ""),
+                    vendor_values=ctx.get("vendor_values"),
+                    facet_values=ctx.get("facet_values"),
+                    style_opts=style_opts,
                 )
             else:
                 render_topsub_fatp_fail_lines(
@@ -1317,6 +1445,7 @@ class TopSubComparisonWindow(QMainWindow):
                     specs=ctx["specs"], usl=ctx["usl"], target=ctx["target"], lsl=ctx["lsl"],
                     spec_mode=ctx["spec_mode"], figure=fig, lang=self._lang,
                     stretch_x=self._stretch_x, stretch_y=self._stretch_y,
+                    style_opts=style_opts,
                 )
             figures[cname] = fig
 
@@ -1337,7 +1466,7 @@ class TopSubComparisonWindow(QMainWindow):
         if pixmap is None:
             pixmap = figure_to_pixmap(fig, dpi=180)
             self._pixmap_cache[name] = pixmap
-        self.chart_view.set_pixmap(pixmap, animate=animate)
+        self.chart_view.set_figure(fig, dpi=180, animate=animate)
         self.page_label.setText(self._t("chart_page_fmt", idx=self._page + 1, total=len(self._chart_names), name=self._t(f"chart_{name}")))
 
     def show_page(self, delta: int) -> None:
@@ -1380,7 +1509,8 @@ class TopSubComparisonWindow(QMainWindow):
             return
         path, _ = QFileDialog.getSaveFileName(self, self._t("save_png"), f"TopSub_vs_FATP_{APP_VERSION_TAG}.png", "PNG (*.png)")
         if path:
-            self._chart_figures[self._chart_names[self._page]].savefig(path, dpi=240, bbox_inches="tight", facecolor="#ffffff")
+            fig = self._chart_figures[self._chart_names[self._page]]
+            fig.savefig(path, dpi=240, bbox_inches="tight", facecolor=fig.get_facecolor())
             self._progress(100, self._t("status_saved_png", path=path))
 
     def save_pdf(self) -> None:

@@ -836,6 +836,252 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "最大显示线条数必须为整数（不少于 25）。",
         "vi": "Số đường tối đa phải là số nguyên (tối thiểu 25).",
     },
+    # ── v2.3.0 Additions ──
+    "btn_theme_dark": {
+        "en": "🌙 Dark Mode",
+        "zh": "🌙 深色模式",
+        "vi": "🌙 Giao diện tối",
+    },
+    "btn_theme_light": {
+        "en": "☀ Light Mode",
+        "zh": "☀ 浅色模式",
+        "vi": "☀ Giao diện sáng",
+    },
+    "btn_flatness_heatmap": {
+        "en": "Flatness Heatmap",
+        "zh": "平面度热力图",
+        "vi": "Heatmap Flatness",
+    },
+    "btn_guide": {
+        "en": "? Guide",
+        "zh": "? 新手引导",
+        "vi": "? Hướng dẫn",
+    },
+    "dlg_preview_rows_lbl": {
+        "en": "Preview rows:",
+        "zh": "预览行数：",
+        "vi": "Số hàng xem trước:",
+    },
+    "col_failed_points": {
+        "en": "Failed Points",
+        "zh": "不良点位",
+        "vi": "Các điểm Fail",
+    },
+    "jmp_toggle": {
+        "en": "Chart Style & Caption (JMP)",
+        "zh": "图表样式与统计框 (JMP)",
+        "vi": "Tùy chỉnh biểu đồ (JMP)",
+    },
+    "jmp_ymin": {
+        "en": "Y Min:",
+        "zh": "Y 下限:",
+        "vi": "Y Min:",
+    },
+    "jmp_ymax": {
+        "en": "Y Max:",
+        "zh": "Y 上限:",
+        "vi": "Y Max:",
+    },
+    "jmp_ystep": {
+        "en": "Y Step:",
+        "zh": "步长:",
+        "vi": "Bước Y:",
+    },
+    "jmp_minor": {
+        "en": "Minor:",
+        "zh": "次刻度:",
+        "vi": "Vạch phụ:",
+    },
+    "jmp_pass_color": {
+        "en": "Pass Color",
+        "zh": "良品颜色",
+        "vi": "Màu Pass",
+    },
+    "jmp_fail_color": {
+        "en": "Fail Color",
+        "zh": "不良颜色",
+        "vi": "Màu Fail",
+    },
+    "jmp_hl_color": {
+        "en": "Highlight",
+        "zh": "高亮颜色",
+        "vi": "Màu Highlight",
+    },
+    "jmp_apply": {
+        "en": "Apply",
+        "zh": "应用",
+        "vi": "Áp dụng",
+    },
+    "jmp_reset": {
+        "en": "Reset",
+        "zh": "重置",
+        "vi": "Đặt lại",
+    },
+    "jmp_caption": {
+        "en": "Caption Box:",
+        "zh": "统计框:",
+        "vi": "Caption Box:",
+    },
+    "jmp_clear_hl": {
+        "en": "Clear Highlight",
+        "zh": "清除高亮",
+        "vi": "Bỏ chọn Unit",
+    },
+    "jmp_hl_unit": {
+        "en": "Highlighted: {sn}",
+        "zh": "当前高亮: {sn}",
+        "vi": "Đang chọn Unit: {sn}",
+    },
+    "status_auto_filled_single": {
+        "en": "Auto-filled Single Spec from sheet limits (USL={usl}, Target={target}, LSL={lsl}).",
+        "zh": "已从工作表限制自动填充单规格 (USL={usl}, Target={target}, LSL={lsl})。",
+        "vi": "Đã tự điền Single Spec từ sheet (USL={usl}, Target={target}, LSL={lsl}).",
+    },
+    "status_mapping_low": {
+        "en": "Warning: Low mapping rate ({matched:,}/{total:,}, {rate:.1f}%). Check SN columns or enable Fuzzy Match.",
+        "zh": "警告：匹配率较低 ({matched:,}/{total:,}, {rate:.1f}%)，请检查 SN 列或启用模糊匹配。",
+        "vi": "Cảnh báo: Tỉ lệ ghép thấp ({matched:,}/{total:,}, {rate:.1f}%). Hãy kiểm tra cột SN hoặc bật Fuzzy Match.",
+    },
+    "status_mapping_zero": {
+        "en": "0 units mapped! Check your Unit/Mapping SN columns or enable Fuzzy Match.",
+        "zh": "未能匹配任何机台！请检查 SN 列或开启模糊匹配。",
+        "vi": "Không ghép được unit nào! Hãy kiểm tra lại cột SN hoặc bật Fuzzy Match.",
+    },
+    "ts_status_bridged_fuzzy": {
+        "en": "Paired {paired:,} units (Top Sub: {ts_n:,}, FATP: {fatp_n:,}, Fuzzy: {fuzzy:,}) across {pts} points.",
+        "zh": "已配对 {paired:,} 台 (Top Sub: {ts_n:,}, FATP: {fatp_n:,}, 模糊匹配: {fuzzy:,})，共 {pts} 个点位。",
+        "vi": "Đã ghép {paired:,} máy (Top Sub: {ts_n:,}, FATP: {fatp_n:,}, Fuzzy: {fuzzy:,}) trên {pts} điểm đo.",
+    },
+    "help_sec_data": {
+        "en": "Import measurement workbook, optional Mapping List (for Vendor info), and optional Build Matrix. Choose SN columns and click Auto-Map.",
+        "zh": "导入量测数据、可选 Mapping 表与 Build Matrix。选择 SN 列并点击自动匹配。",
+        "vi": "Nhập file dữ liệu đo, file Mapping (để lấy thông tin Vendor) và Build Matrix (tùy chọn). Chọn cột SN rồi nhấn Tự động ghép.",
+    },
+    "help_sec_vendor": {
+        "en": "Choose Vendor (columns) and/or Breakdown (rows). You can pick only one, both, or the same field without empty panels.",
+        "zh": "选择供应商（列）和/或细分字段（行）。可单选行、单选列或同字段，不会产生空白图。",
+        "vi": "Chọn trường Vendor (cột) và/hoặc Breakdown (hàng). Có thể chỉ chọn 1 chiều, hoặc chọn cùng 1 trường mà không bị biểu đồ trống.",
+    },
+    "help_sec_charts": {
+        "en": "Select chart types and measurement points (X-axis). Click any unit line in the preview to highlight it.",
+        "zh": "选择图表类型和量测点位（X 轴）。点击预览图中的任意曲线即可高亮该机台。",
+        "vi": "Chọn loại biểu đồ và các điểm đo (trục X). Nhấn trực tiếp vào đường của 1 unit trên biểu đồ để highlight và kiểm tra phân bố.",
+    },
+    "help_sec_spec": {
+        "en": "Set Single Spec or Multi-Spec limits. Auto-Fill reads embedded USL/Target/LSL rows for both modes.",
+        "zh": "设置单规格或多规格上下限。自动填充支持单规格与多规格模式。",
+        "vi": "Thiết lập giới hạn Spec đơn hoặc đa vùng. Nút Tự điền hỗ trợ cả Single Spec và Multi-Spec.",
+    },
+    "help_sec_export": {
+        "en": "Generate charts and export PNG, PDF, Excel, or PowerPoint reports matching your current chart edits.",
+        "zh": "生成图表并导出与当前预览完全一致的 PNG、PDF、Excel 或 PPTX 报告。",
+        "vi": "Tạo biểu đồ và xuất báo cáo PNG, PDF, Excel, PPTX đúng theo những gì đã chỉnh sửa trên giao diện.",
+    },
+    "help_heatmap": {
+        "en": "Import raw Top Case / Bottom Case flatness data (2D grid, XYZ, or multi-unit) and drag Z sliders to inspect surface warpage.",
+        "zh": "导入 Top Case / Bottom Case 平面度原始数据（二维矩阵、XYZ 或多机台），拖动 Z 轴滑块调节色阶范围。",
+        "vi": "Nhập raw data độ phẳng Top Case / Bottom Case (dạng bảng 2D, XYZ hoặc nhiều unit), nhấn Tạo biểu đồ và kéo thanh Z để chỉnh dải màu.",
+    },
+    "hm_window_title": {
+        "en": "Flatness Heatmap (Top Case / Bottom Case)",
+        "zh": "平面度热力图 (Top Case / Bottom Case)",
+        "vi": "Bản đồ nhiệt Flatness (Top Case / Bottom Case)",
+    },
+    "hm_step1": {
+        "en": "1. Raw Data & Case Type",
+        "zh": "1. 原始数据与壳体类型",
+        "vi": "1. Dữ liệu thô & Loại vỏ",
+    },
+    "hm_load_raw": {
+        "en": "Open Flatness Raw Data…",
+        "zh": "打开平面度原始数据…",
+        "vi": "Mở file Raw Data Flatness…",
+    },
+    "hm_no_file": {
+        "en": "No file loaded yet",
+        "zh": "尚未加载文件",
+        "vi": "Chưa tải file nào",
+    },
+    "hm_case_type": {
+        "en": "Case Type:",
+        "zh": "壳体类型:",
+        "vi": "Loại Case:",
+    },
+    "hm_slice": {
+        "en": "Unit / View:",
+        "zh": "机台 / 视图:",
+        "vi": "Unit / Chế độ:",
+    },
+    "hm_z_controls": {
+        "en": "2. Z-Height Range & Style",
+        "zh": "2. Z 轴高度范围与样式",
+        "vi": "2. Chỉnh chiều cao Z & Hiển thị",
+    },
+    "hm_auto_z": {
+        "en": "Auto-Fit Z Range",
+        "zh": "自动适应 Z 范围",
+        "vi": "Tự động khớp dải Z",
+    },
+    "hm_contours": {
+        "en": "Show Contour Lines",
+        "zh": "显示等高线",
+        "vi": "Hiện đường đồng mức",
+    },
+    "hm_values": {
+        "en": "Show Cell Values",
+        "zh": "显示网格数值",
+        "vi": "Hiện giá trị từng ô",
+    },
+    "hm_3d": {
+        "en": "3D Surface View",
+        "zh": "3D 曲面视图",
+        "vi": "Xem dạng 3D Surface",
+    },
+    "hm_export_template": {
+        "en": "Export Sample Template…",
+        "zh": "导出示例模板…",
+        "vi": "Xuất file Template mẫu…",
+    },
+    "hm_empty_title": {
+        "en": "Flatness Heatmap Ready",
+        "zh": "平面度热力图已就绪",
+        "vi": "Sẵn sàng vẽ Heatmap Flatness",
+    },
+    "hm_empty_hint": {
+        "en": "Load your Top Case / Bottom Case raw data (or export a template to see the format), then click Build Chart.",
+        "zh": "加载 Top Case / Bottom Case 原始数据（或先导出模板查看格式），然后点击「生成图表」。",
+        "vi": "Tải file raw data Top Case / Bottom Case (hoặc xuất template mẫu), sau đó nhấn «Tạo biểu đồ».",
+    },
+    "hm_status_ready": {
+        "en": "Load flatness raw data and click Build Chart.",
+        "zh": "请加载平面度数据并点击「生成图表」。",
+        "vi": "Hãy tải file raw data flatness và nhấn Tạo biểu đồ.",
+    },
+    "hm_status_loaded": {
+        "en": "Loaded {name} (detected format: {mode}). Click Build Chart.",
+        "zh": "已加载 {name}（格式：{mode}），请点击「生成图表」。",
+        "vi": "Đã tải {name} (định dạng: {mode}). Nhấn Tạo biểu đồ để xem.",
+    },
+    "hm_status_built": {
+        "en": "Flatness heatmap generated. Drag Z Min / Z Max sliders to adjust color scale.",
+        "zh": "热力图已生成，拖动 Z Min / Z Max 滑块可实时调节高度范围。",
+        "vi": "Đã vẽ xong Heatmap Flatness. Kéo thanh trượt Z Min / Z Max để chỉnh dải màu.",
+    },
+    "hm_status_tpl_saved": {
+        "en": "Sample flatness template saved: {path}",
+        "zh": "平面度示例模板已保存：{path}",
+        "vi": "Đã lưu file template flatness mẫu: {path}",
+    },
+    "hm_err_no_data": {
+        "en": "Load flatness raw data first.",
+        "zh": "请先加载平面度原始数据。",
+        "vi": "Vui lòng tải file raw data flatness trước.",
+    },
+    "hm_err_no_chart": {
+        "en": "Build the heatmap first before exporting.",
+        "zh": "请先生成热力图后再导出。",
+        "vi": "Vui lòng vẽ heatmap trước khi xuất.",
+    },
 }
 
 
