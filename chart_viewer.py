@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -468,7 +470,7 @@ class ChartPreviewView(QGraphicsView):
 
 
 class JMPChartControlsBar(QFrame):
-    """Interactive JMP-style axis, color, caption-box, and unit-highlight toolbar."""
+    """Collapsible interactive JMP-style axis, color, caption-box, and multi-unit highlight toolbar."""
 
     styleChanged = Signal()
 
@@ -479,11 +481,39 @@ class JMPChartControlsBar(QFrame):
         self._pass_color = "#3b82f6"
         self._fail_color = "#dc2626"
         self._hl_color = "#f59e0b"
-        self._highlighted_unit: str | None = None
+        self._highlighted_units: list[str] = []
+        self._all_units: list[str] = []
+        self._collapsed = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(8, 6, 8, 6)
-        root.setSpacing(5)
+        root.setContentsMargins(8, 4, 8, 5)
+        root.setSpacing(4)
+
+        # Collapsible header bar
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        self.btn_toggle = QPushButton(tr("jmp_toggle_hide", lang))
+        self.btn_toggle.setFlat(True)
+        self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle.setStyleSheet("text-align: left; font-weight: 700; padding: 2px 4px;")
+        self.btn_toggle.clicked.connect(self.toggle_collapsed)
+        hdr_row.addWidget(self.btn_toggle)
+
+        self.lbl_hl_unit = QLabel("")
+        self.lbl_hl_unit.setStyleSheet("font-weight: 700; color: #d97706;")
+        self.btn_clear_hl = QPushButton("Clear Highlight")
+        self.btn_clear_hl.setVisible(False)
+        self.btn_clear_hl.clicked.connect(self.clear_highlight)
+        hdr_row.addStretch(1)
+        hdr_row.addWidget(self.lbl_hl_unit)
+        hdr_row.addWidget(self.btn_clear_hl)
+        root.addLayout(hdr_row)
+
+        self._body_widget = QWidget()
+        body_lay = QVBoxLayout(self._body_widget)
+        body_lay.setContentsMargins(0, 2, 0, 0)
+        body_lay.setSpacing(5)
+        root.addWidget(self._body_widget)
 
         row1 = QHBoxLayout()
         row1.setSpacing(6)
@@ -535,7 +565,7 @@ class JMPChartControlsBar(QFrame):
         row1.addStretch(1)
         row1.addWidget(self.btn_apply)
         row1.addWidget(self.btn_reset)
-        root.addLayout(row1)
+        body_lay.addLayout(row1)
 
         row2 = QHBoxLayout()
         row2.setSpacing(8)
@@ -544,25 +574,59 @@ class JMPChartControlsBar(QFrame):
         row2.addWidget(self.lbl_caption)
 
         self._stat_checks: dict[str, QCheckBox] = {}
-        for stat in ("Mean", "N", "Std Dev", "Min", "Max", "Fail %"):
-            cb = QCheckBox(stat)
+        for stat in ("Per Factor", "Mean", "N", "Std Dev", "Min", "Max", "Fail %"):
+            cb = QCheckBox(tr("jmp_per_factor", lang) if stat == "Per Factor" else stat)
             cb.stateChanged.connect(lambda *_: self.styleChanged.emit())
             self._stat_checks[stat] = cb
             row2.addWidget(cb)
-
         row2.addStretch(1)
-        self.lbl_hl_unit = QLabel("")
-        self.lbl_hl_unit.setStyleSheet("font-weight: 700; color: #d97706;")
-        self.btn_clear_hl = QPushButton("Clear Highlight")
-        self.btn_clear_hl.setVisible(False)
-        self.btn_clear_hl.clicked.connect(self.clear_highlight)
-        row2.addWidget(self.lbl_hl_unit)
-        row2.addWidget(self.btn_clear_hl)
-        root.addLayout(row2)
+        body_lay.addLayout(row2)
+
+        # Row 3: Scrollable multi-select Unit SN Highlight panel + direct SN input
+        row3 = QHBoxLayout()
+        row3.setSpacing(6)
+        hl_left = QVBoxLayout()
+        hl_left.setSpacing(4)
+        self.lbl_hl_units = QLabel(tr("jmp_hl_units_label", lang))
+        self.lbl_hl_units.setStyleSheet("font-weight: 700;")
+        hl_left.addWidget(self.lbl_hl_units)
+
+        hl_inp_row = QHBoxLayout()
+        hl_inp_row.setSpacing(4)
+        self.hl_search_edit = QLineEdit()
+        self.hl_search_edit.setPlaceholderText(tr("jmp_hl_search_ph", lang))
+        self.hl_search_edit.textChanged.connect(self._filter_unit_list)
+        self.hl_search_edit.returnPressed.connect(self._apply_sn_text_highlight)
+        self.btn_hl_apply = QPushButton(tr("jmp_hl_apply", lang))
+        self.btn_hl_apply.clicked.connect(self._apply_sn_text_highlight)
+        self.btn_hl_none = QPushButton(tr("jmp_hl_none", lang))
+        self.btn_hl_none.clicked.connect(self.clear_highlight)
+        hl_inp_row.addWidget(self.hl_search_edit, 1)
+        hl_inp_row.addWidget(self.btn_hl_apply)
+        hl_inp_row.addWidget(self.btn_hl_none)
+        hl_left.addLayout(hl_inp_row)
+        row3.addLayout(hl_left, 1)
+
+        self.hl_unit_list = QListWidget()
+        self.hl_unit_list.setMaximumHeight(74)
+        self.hl_unit_list.setMinimumWidth(260)
+        self.hl_unit_list.itemChanged.connect(self._on_unit_item_changed)
+        row3.addWidget(self.hl_unit_list, 2)
+        body_lay.addLayout(row3)
+
         self.apply_language(lang)
+
+    def toggle_collapsed(self, collapsed: bool | None = None) -> None:
+        self._collapsed = (not self._collapsed) if collapsed is None else bool(collapsed)
+        self._body_widget.setVisible(not self._collapsed)
+        self.btn_toggle.setText(tr("jmp_toggle_show", self._lang) if self._collapsed else tr("jmp_toggle_hide", self._lang))
+
+    def is_collapsed(self) -> bool:
+        return self._collapsed
 
     def apply_language(self, lang: str) -> None:
         self._lang = lang
+        self.btn_toggle.setText(tr("jmp_toggle_show", lang) if self._collapsed else tr("jmp_toggle_hide", lang))
         self.lbl_ymin.setText(tr("jmp_ymin", lang))
         self.lbl_ymax.setText(tr("jmp_ymax", lang))
         self.lbl_ystep.setText(tr("jmp_ystep", lang))
@@ -574,8 +638,13 @@ class JMPChartControlsBar(QFrame):
         self.btn_reset.setText(tr("jmp_reset", lang))
         self.lbl_caption.setText(tr("jmp_caption", lang))
         self.btn_clear_hl.setText(tr("jmp_clear_hl", lang))
-        if self._highlighted_unit:
-            self.lbl_hl_unit.setText(tr("jmp_hl_unit", lang, sn=self._highlighted_unit))
+        self.lbl_hl_units.setText(tr("jmp_hl_units_label", lang))
+        self.hl_search_edit.setPlaceholderText(tr("jmp_hl_search_ph", lang))
+        self.btn_hl_apply.setText(tr("jmp_hl_apply", lang))
+        self.btn_hl_none.setText(tr("jmp_hl_none", lang))
+        if "Per Factor" in self._stat_checks:
+            self._stat_checks["Per Factor"].setText(tr("jmp_per_factor", lang))
+        self._refresh_hl_label()
 
     @staticmethod
     def _update_color_btn(btn: QPushButton, hex_color: str) -> None:
@@ -598,18 +667,90 @@ class JMPChartControlsBar(QFrame):
             self._update_color_btn(self.btn_hl_color, hex_c)
         self.styleChanged.emit()
 
-    def set_highlighted_unit(self, sn: str | None) -> None:
-        sn_clean = str(sn).strip() if sn else ""
-        self._highlighted_unit = sn_clean or None
-        if self._highlighted_unit:
-            self.lbl_hl_unit.setText(tr("jmp_hl_unit", self._lang, sn=self._highlighted_unit))
+    def set_available_units(self, sns: list[str]) -> None:
+        """Populate the scrollable Unit SN list while preserving any active highlights."""
+        unique = list(dict.fromkeys(str(s).strip() for s in sns if str(s).strip()))
+        self._all_units = unique
+        active = set(self._highlighted_units)
+        self.hl_unit_list.blockSignals(True)
+        self.hl_unit_list.clear()
+        for sn in unique:
+            it = QListWidgetItem(sn)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if sn in active else Qt.CheckState.Unchecked)
+            self.hl_unit_list.addItem(it)
+        self.hl_unit_list.blockSignals(False)
+        self._filter_unit_list(self.hl_search_edit.text())
+
+    def _filter_unit_list(self, text: str) -> None:
+        tokens = [t.strip().casefold() for t in text.replace(";", ",").split(",") if t.strip()]
+        for i in range(self.hl_unit_list.count()):
+            it = self.hl_unit_list.item(i)
+            sn_cf = it.text().casefold()
+            visible = True if not tokens else any(tok in sn_cf for tok in tokens)
+            it.setHidden(not visible)
+
+    def _apply_sn_text_highlight(self) -> None:
+        raw = self.hl_search_edit.text().strip()
+        if not raw:
+            return
+        tokens = [t.strip() for t in raw.replace(";", ",").replace("\n", ",").split(",") if t.strip()]
+        matched: list[str] = []
+        if self._all_units:
+            for tok in tokens:
+                tok_cf = tok.casefold()
+                exact = [u for u in self._all_units if u.casefold() == tok_cf]
+                hits = exact if exact else [u for u in self._all_units if tok_cf in u.casefold()]
+                for h in hits:
+                    if h not in matched:
+                        matched.append(h)
+        if not matched:
+            matched = tokens
+        self.set_highlighted_units(matched)
+        self.styleChanged.emit()
+
+    def _on_unit_item_changed(self, _item: QListWidgetItem) -> None:
+        selected: list[str] = []
+        for i in range(self.hl_unit_list.count()):
+            it = self.hl_unit_list.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                selected.append(it.text().strip())
+        self._highlighted_units = selected
+        self._refresh_hl_label()
+        self.styleChanged.emit()
+
+    def _refresh_hl_label(self) -> None:
+        if self._highlighted_units:
+            preview = ", ".join(self._highlighted_units[:3])
+            if len(self._highlighted_units) > 3:
+                preview += f" (+{len(self._highlighted_units) - 3})"
+            self.lbl_hl_unit.setText(tr("jmp_hl_unit", self._lang, sn=preview))
             self.btn_clear_hl.setVisible(True)
         else:
             self.lbl_hl_unit.setText("")
             self.btn_clear_hl.setVisible(False)
 
+    def set_highlighted_units(self, sns: list[str]) -> None:
+        clean = list(dict.fromkeys(str(s).strip() for s in sns if str(s).strip()))
+        self._highlighted_units = clean
+        active = set(clean)
+        self.hl_unit_list.blockSignals(True)
+        for i in range(self.hl_unit_list.count()):
+            it = self.hl_unit_list.item(i)
+            it.setCheckState(Qt.CheckState.Checked if it.text().strip() in active else Qt.CheckState.Unchecked)
+        self.hl_unit_list.blockSignals(False)
+        self._refresh_hl_label()
+
+    def set_highlighted_unit(self, sn: str | None) -> None:
+        sn_clean = str(sn).strip() if sn else ""
+        self.set_highlighted_units([sn_clean] if sn_clean else [])
+
+    def highlighted_units(self) -> list[str]:
+        return list(self._highlighted_units)
+
     def clear_highlight(self) -> None:
-        self.set_highlighted_unit(None)
+        self.hl_search_edit.clear()
+        self.set_highlighted_units([])
         self.styleChanged.emit()
 
     def reset_style(self) -> None:
@@ -627,7 +768,8 @@ class JMPChartControlsBar(QFrame):
             cb.blockSignals(True)
             cb.setChecked(False)
             cb.blockSignals(False)
-        self.set_highlighted_unit(None)
+        self.hl_search_edit.clear()
+        self.set_highlighted_units([])
         self.styleChanged.emit()
 
     @staticmethod
@@ -643,6 +785,7 @@ class JMPChartControlsBar(QFrame):
 
     def to_style_options(self, theme: str = "light") -> ChartStyleOptions:
         stats = tuple(k for k, cb in self._stat_checks.items() if cb.isChecked())
+        hl_tuple = tuple(self._highlighted_units)
         return ChartStyleOptions(
             y_min=self._opt_float(self.y_min_edit),
             y_max=self._opt_float(self.y_max_edit),
@@ -652,6 +795,7 @@ class JMPChartControlsBar(QFrame):
             fail_color=self._fail_color,
             highlight_color=self._hl_color,
             caption_stats=stats,
-            highlighted_unit=self._highlighted_unit,
+            highlighted_unit=hl_tuple[0] if len(hl_tuple) == 1 else None,
+            highlighted_units=hl_tuple,
             theme=theme,
         )

@@ -1,8 +1,15 @@
-# Auto Charting for Cosmetic Data (v2.3.0)
+# Auto Charting for Cosmetic Data (v2.4.0)
 
-Cross-platform desktop application (**Windows** and **macOS**) for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, multi-spec charts, Top Sub vs FATP fleet comparison, BC/TC Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
+Cross-platform desktop application (**Windows** and **macOS**) for cosmetic measurement analysis, unit-to-vendor mapping, Build Matrix bridging, multi-spec charts, Top Sub vs FATP fleet comparison, BC/TC 2D & 3D Scan Flatness Heatmap visualization, and WYSIWYG Excel / PDF / PPTX report exports.
 
-## Key Features (v2.3.0)
+## Key Features (v2.4.0)
+
+- **Top-Strip Per-Factor Mean Values & Collapsible JMP Controls:** Per-factor means render in a clean, non-overlapping header strip above the plot (with adaptive stride for dense X points); `JMPChartControlsBar` collapses/expands to maximize chart preview space.
+- **Scrollable Multi-Unit SN Highlight & Fail SN Search:** Search or enter one or multiple Unit SNs (comma-separated) or check them from a scrollable list to highlight multiple trajectories simultaneously; Fail SN tables include search input + **Show All** / **None** buttons.
+- **Top Sub vs FATP Fail Trajectory Fix & Parity:** Fixed Fail SN selection mapping (`fatp_sn_key` -> `__unit_key`) so Fail Unit Trajectory always plots reliably, with full search, Show All / None, and multi-SN highlight support.
+- **3D Scan Flatness Heatmap Model:** Realistic GOM/ATOS-style 3D scan surface with discrete 14-band Rainbow colormap, rounded chassis silhouette, 4 corner rubber-foot markers on Bottom Case, and hollowed-out **Keyboard & Trackpad cutouts** on Top Case.
+- **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins) vs Bottom Case (12×8 bins), adjust Z Min/Max sliders interactively, and export PNG/PDF.
+- **Flexible Breakdown, Vendor Comparison & Light/Dark Theme:** Row-only / column-only / same-field breakdowns, paired box plots + connected mean curves, Light/Dark mode, `?` help badges, and WYSIWYG exports.
 
 - **Interactive JMP-Style Chart Controls:** Live Y-axis Min/Max, Major Step, Minor Ticks, Pass/Fail/Highlight line colors, Caption Box stats (Mean per factor, N), and click-to-highlight individual units (dimming all others) with WYSIWYG export.
 - **BC / TC Flatness Heatmap Mode:** Import CMM `:BEGIN/:END` raw data (`.xls`/`.txt`/`.csv`/`.xlsx`, including UTF-16 BOM) or JMP `.jrp` files, auto-detect Top Case (6×8 bins, preserving empty trackpad/keyboard cutouts) vs Bottom Case (12×8 bins), switch units or Mean across units, adjust Z Min/Max sliders interactively, and export PNG/PDF.
@@ -73,7 +80,7 @@ If you want to package a standalone installer that does not require Python on re
   ```bash
   ./build_macos.sh
   ```
-  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.3.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
+  Produces `dist/Auto-Charting-for-Cosmetic-Data-v2.4.0-macOS-arm64.dmg` (Apple Silicon) or `...-x86_64.dmg` (Intel). Optional signing/notarization uses `MACOS_SIGN_IDENTITY` and `MACOS_NOTARY_PROFILE`.
 - **Windows (`.exe` & portable `.zip`):**
   ```bat
   build_windows.bat

@@ -743,12 +743,20 @@ class AutoChartingWindow(QMainWindow):
         fail_hdr = QHBoxLayout()
         self.fail_title = QLabel()
         self.fail_title.setObjectName("sectionHeader")
-        self.btn_clear_fail = QPushButton()
+        self.btn_fail_show_all = QPushButton(self._t("btn_show_all_fail"))
+        self.btn_fail_show_all.setObjectName("miniLinkButton")
+        self.btn_fail_show_all.clicked.connect(self._select_all_fails)
+        self.btn_clear_fail = QPushButton(self._t("btn_clear_fail_none"))
         self.btn_clear_fail.setObjectName("miniLinkButton")
         self.btn_clear_fail.clicked.connect(self._clear_fail_selection)
         fail_hdr.addWidget(self.fail_title)
         fail_hdr.addStretch(1)
+        fail_hdr.addWidget(self.btn_fail_show_all)
         fail_hdr.addWidget(self.btn_clear_fail)
+        self.fail_search_edit = QLineEdit()
+        self.fail_search_edit.setPlaceholderText(self._t("fail_search_ph"))
+        self.fail_search_edit.textChanged.connect(self._filter_fail_table)
+        self.fail_search_edit.returnPressed.connect(self._select_fail_by_text)
         self.fail_hint = QLabel()
         self.fail_hint.setObjectName("subtleHint")
         self.fail_table = QTableWidget()
@@ -759,6 +767,7 @@ class AutoChartingWindow(QMainWindow):
         self.fail_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.fail_table.itemSelectionChanged.connect(self._on_fail_selection_changed)
         fc_layout.addLayout(fail_hdr)
+        fc_layout.addWidget(self.fail_search_edit)
         fc_layout.addWidget(self.fail_hint)
         fc_layout.addWidget(self.fail_table, 1)
         tables_splitter.addWidget(fail_card)
@@ -944,7 +953,9 @@ class AutoChartingWindow(QMainWindow):
         self.vendor_summary_title.setText(self._t("vendor_commonality_title"))
         self.fail_title.setText(self._t("fail_sn_title"))
         self.fail_hint.setText(self._t("fail_sn_hint"))
-        self.btn_clear_fail.setText(self._t("clear_fail_sel"))
+        self.btn_fail_show_all.setText(self._t("btn_show_all_fail"))
+        self.btn_clear_fail.setText(self._t("btn_clear_fail_none"))
+        self.fail_search_edit.setPlaceholderText(self._t("fail_search_ph"))
         self._apply_summary_headers()
         self._apply_fail_headers()
 
@@ -1630,7 +1641,11 @@ class AutoChartingWindow(QMainWindow):
             self._show_table(self.fail_table, fail_sn_summary_table(self._last_failures))
             self._apply_fail_headers()
             self.fail_table.clearSelection()
+            self._filter_fail_table(self.fail_search_edit.text())
             self._fail_selection_ready = True
+
+            unit_sns = filtered[key].astype(str).str.strip().tolist() if key and key in filtered.columns else []
+            self.jmp_controls.set_available_units(unit_sns)
 
             self._progress(75, "Rendering high-DPI charts…")
             self._render_composed_chart_data(None)
@@ -1765,6 +1780,34 @@ class AutoChartingWindow(QMainWindow):
 
     def _clear_fail_selection(self) -> None:
         self.fail_table.clearSelection()
+
+    def _select_all_fails(self) -> None:
+        self.fail_table.selectAll()
+
+    def _filter_fail_table(self, text: str) -> None:
+        tokens = [t.strip().casefold() for t in text.replace(";", ",").split(",") if t.strip()]
+        for r in range(self.fail_table.rowCount()):
+            it = self.fail_table.item(r, 0)
+            sn = it.text().strip().casefold() if it else ""
+            it_pos = self.fail_table.item(r, 1)
+            pos = it_pos.text().strip().casefold() if it_pos else ""
+            visible = True if not tokens else any(tok in sn or tok in pos for tok in tokens)
+            self.fail_table.setRowHidden(r, not visible)
+
+    def _select_fail_by_text(self) -> None:
+        raw = self.fail_search_edit.text().strip()
+        if not raw:
+            return
+        tokens = [t.strip().casefold() for t in raw.replace(";", ",").split(",") if t.strip()]
+        self._fail_selection_ready = False
+        self.fail_table.clearSelection()
+        for r in range(self.fail_table.rowCount()):
+            it = self.fail_table.item(r, 0)
+            sn = it.text().strip().casefold() if it else ""
+            if any(tok == sn or tok in sn for tok in tokens):
+                self.fail_table.selectRow(r)
+        self._fail_selection_ready = True
+        self._on_fail_selection_changed()
 
     # ── Tables Rendering ────────────────────────────────────────────────────
     def _show_table(self, table: QTableWidget, frame: pd.DataFrame) -> None:
@@ -1972,6 +2015,9 @@ class AutoChartingWindow(QMainWindow):
         self.summary_table.clear()
         self.summary_table.setRowCount(0)
         self.summary_table.setColumnCount(0)
+        self.fail_search_edit.clear()
+        self.jmp_controls.set_available_units([])
+        self.jmp_controls.clear_highlight()
         self.fail_table.clear()
         self.fail_table.setRowCount(0)
         self.fail_table.setColumnCount(0)

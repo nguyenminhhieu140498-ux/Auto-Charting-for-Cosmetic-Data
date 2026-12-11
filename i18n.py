@@ -932,6 +932,61 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "zh": "当前高亮: {sn}",
         "vi": "Đang chọn Unit: {sn}",
     },
+    "jmp_toggle_hide": {
+        "en": "▾ Chart Controls (JMP)",
+        "zh": "▾ 图表控制面板 (JMP)",
+        "vi": "▾ Thanh tinh chỉnh biểu đồ (JMP)",
+    },
+    "jmp_toggle_show": {
+        "en": "▸ Chart Controls (JMP) — Click to expand",
+        "zh": "▸ 图表控制面板 (JMP) — 点击展开",
+        "vi": "▸ Thanh tinh chỉnh biểu đồ (JMP) — Bấm để mở rộng",
+    },
+    "jmp_per_factor": {
+        "en": "Per Factor",
+        "zh": "各点均值",
+        "vi": "Per Factor",
+    },
+    "jmp_hl_units_label": {
+        "en": "Highlight Unit SN:",
+        "zh": "高亮 Unit SN:",
+        "vi": "Highlight Unit SN:",
+    },
+    "jmp_hl_search_ph": {
+        "en": "Search or enter SN(s), comma-separated...",
+        "zh": "搜索或输入 SN (可用逗号分隔)...",
+        "vi": "Tìm hoặc nhập Unit SN (cách nhau dấu phẩy)...",
+    },
+    "jmp_hl_apply": {
+        "en": "Highlight",
+        "zh": "高亮",
+        "vi": "Highlight",
+    },
+    "jmp_hl_all": {
+        "en": "All",
+        "zh": "全选",
+        "vi": "All",
+    },
+    "jmp_hl_none": {
+        "en": "None",
+        "zh": "清空",
+        "vi": "None",
+    },
+    "fail_search_ph": {
+        "en": "Search / enter Fail SN(s)...",
+        "zh": "搜索 / 输入 Fail SN...",
+        "vi": "Tìm / nhập Fail SN...",
+    },
+    "btn_show_all_fail": {
+        "en": "Show All",
+        "zh": "全部显示",
+        "vi": "Show All",
+    },
+    "btn_clear_fail_none": {
+        "en": "None",
+        "zh": "清空",
+        "vi": "None",
+    },
     "status_auto_filled_single": {
         "en": "Auto-filled Single Spec from sheet limits (USL={usl}, Target={target}, LSL={lsl}).",
         "zh": "已从工作表限制自动填充单规格 (USL={usl}, Target={target}, LSL={lsl})。",

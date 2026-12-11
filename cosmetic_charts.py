@@ -77,7 +77,98 @@ class ChartStyleOptions:
     line_width: float = 0.85
     caption_stats: tuple[str, ...] = ()
     highlighted_unit: str | None = None
+    highlighted_units: tuple[str, ...] = ()
     theme: str = "light"
+
+
+_MULTI_HIGHLIGHT_PALETTE = ("#f59e0b", "#10b981", "#ec4899", "#8b5cf6", "#06b6d4", "#eab308", "#f97316", "#14b8a6")
+
+
+def _active_highlight_set(opts: ChartStyleOptions | None) -> list[str]:
+    """Return ordered list of active highlighted SNs (supporting both single and multi-SN)."""
+    if opts is None:
+        return []
+    seen: set[str] = set()
+    res: list[str] = []
+    for raw in (*(opts.highlighted_units or ()), opts.highlighted_unit or ""):
+        s = str(raw).strip()
+        if s and s not in seen:
+            seen.add(s)
+            res.append(s)
+    return res
+
+
+def _highlight_color_for_sn(sn: str, hl_list: list[str], opts: ChartStyleOptions) -> str:
+    if len(hl_list) <= 1:
+        return opts.highlight_color
+    try:
+        idx = hl_list.index(sn)
+    except ValueError:
+        idx = 0
+    return opts.highlight_color if idx == 0 else _MULTI_HIGHLIGHT_PALETTE[idx % len(_MULTI_HIGHLIGHT_PALETTE)]
+
+
+def _draw_top_per_factor_means(
+    ax,
+    x_positions: np.ndarray,
+    series_rows: list[tuple[str, np.ndarray, str]],
+    *,
+    tc: dict[str, str],
+    n_cols_grid: int = 1,
+    locked_y: bool = False,
+) -> None:
+    """Render per-X-point mean rows in a clean non-overlapping strip above the plot area."""
+    if not series_rows or len(x_positions) == 0:
+        return
+    n_pts = len(x_positions)
+    n_rows = len(series_rows)
+    if not locked_y:
+        y_lo, y_hi = ax.get_ylim()
+        y_span = max(1e-9, y_hi - y_lo)
+        ax.set_ylim(y_lo, y_hi + y_span * (0.068 * n_rows + 0.045))
+
+    # Adaptive font size & stride so numbers never collide horizontally
+    max_labels = max(8, int(round(36 / max(1, n_cols_grid * 0.72))))
+    step = 1 if n_pts <= max_labels else max(2, int(np.ceil(n_pts / max_labels)))
+    base_fs = 7.4 if n_pts <= 18 else (6.5 if n_pts <= 30 else 5.7)
+    if n_cols_grid >= 2:
+        base_fs = max(5.2, base_fs - 0.7)
+
+    row_step = 0.048 if n_rows <= 3 else min(0.045, 0.16 / n_rows)
+    x_trans = ax.get_xaxis_transform()  # x in data coords, y in axes [0..1]
+
+    for r_idx, (row_lbl, means, color_hex) in enumerate(series_rows):
+        y_ax = 0.985 - r_idx * row_step
+        for i in range(0, n_pts, step):
+            val = means[i] if i < len(means) else np.nan
+            if np.isfinite(val):
+                ax.text(
+                    float(x_positions[i]),
+                    y_ax,
+                    f"{val:.3g}",
+                    transform=x_trans,
+                    ha="center",
+                    va="top",
+                    fontsize=base_fs,
+                    fontweight="bold",
+                    color=color_hex,
+                    zorder=9,
+                    clip_on=False,
+                )
+        if row_lbl:
+            ax.text(
+                1.006,
+                y_ax,
+                row_lbl,
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontsize=base_fs + 0.3,
+                fontweight="bold",
+                color=color_hex,
+                zorder=9,
+                clip_on=False,
+            )
 
 
 def _theme_colors(theme: str = "light") -> dict[str, str]:
@@ -150,39 +241,42 @@ def _apply_axis_style(
     if opts.caption_stats and panel_values is not None:
         arr = np.asarray(panel_values, dtype=float)
         arr = arr[np.isfinite(arr)]
-        lines: list[str] = []
+        parts: list[str] = []
         for stat in opts.caption_stats:
+            if stat == "Per Factor":
+                continue
             if stat == "Mean":
-                lines.append(f"Mean: {np.mean(arr):.4g}" if arr.size else "Mean: —")
+                parts.append(f"Mean: {np.mean(arr):.4g}" if arr.size else "Mean: —")
             elif stat == "N":
                 n_val = panel_total if panel_total is not None else int(arr.size)
-                lines.append(f"N: {n_val}")
+                parts.append(f"N: {n_val}")
             elif stat == "Std Dev":
                 sd = float(np.std(arr, ddof=1)) if arr.size > 1 else (0.0 if arr.size == 1 else np.nan)
-                lines.append(f"SD: {sd:.4g}" if np.isfinite(sd) else "SD: —")
+                parts.append(f"SD: {sd:.4g}" if np.isfinite(sd) else "SD: —")
             elif stat == "Min":
-                lines.append(f"Min: {np.min(arr):.4g}" if arr.size else "Min: —")
+                parts.append(f"Min: {np.min(arr):.4g}" if arr.size else "Min: —")
             elif stat == "Max":
-                lines.append(f"Max: {np.max(arr):.4g}" if arr.size else "Max: —")
+                parts.append(f"Max: {np.max(arr):.4g}" if arr.size else "Max: —")
             elif stat == "Fail %":
                 tot = panel_total if panel_total is not None else int(arr.size)
                 fc = panel_fail_count or 0
                 pct = (fc / tot * 100.0) if tot else 0.0
-                lines.append(f"Fail: {pct:.1f}%")
-        if lines:
+                parts.append(f"Fail: {pct:.1f}%")
+        if parts:
             ax.text(
-                0.02, 0.97, "\n".join(lines),
+                0.01, 1.015, "   |   ".join(parts),
                 transform=ax.transAxes,
-                ha="left", va="top",
+                ha="left", va="bottom",
                 fontsize=7.6,
+                fontweight="bold",
                 color=tc["text"],
                 zorder=9,
                 bbox=dict(
-                    boxstyle="round,pad=0.32",
+                    boxstyle="round,pad=0.22",
                     facecolor=tc["caption_bg"],
                     edgecolor=tc["caption_edge"],
-                    alpha=0.88,
-                    linewidth=0.8,
+                    alpha=0.92,
+                    linewidth=0.7,
                 ),
             )
 
@@ -1731,7 +1825,8 @@ def render_facet_chart(
         if id_column and id_column in data.columns
         else pd.Series([f"Row_{i + 1}" for i in range(len(data))], index=data.index)
     )
-    hl_sn = str(opts.highlighted_unit).strip() if opts.highlighted_unit else ""
+    hl_list = _active_highlight_set(opts)
+    hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
 
     grid = _resolve_facet_grid(data, vendor_column, facet_column, vendor_values, facet_values, lang=lang)
     n_rows, n_cols_grid = grid["n_rows"], grid["n_cols"]
@@ -1767,21 +1862,23 @@ def render_facet_chart(
         if len(pass_ids) > sample_limit:
             sel = np.linspace(0, len(pass_ids) - 1, sample_limit, dtype=int)
             pass_ids = [pass_ids[i] for i in sel]
-            if hl_sn:
+            if hl_set:
                 for idx in ids:
-                    if not bool(failed.iloc[idx]) and sn_series.iloc[idx].strip() == hl_sn and idx not in pass_ids:
-                        pass_ids.append(idx)
+                    if not bool(failed.iloc[idx]):
+                        sn_raw = sn_series.iloc[idx].strip()
+                        if (sn_raw in hl_set or _norm_key(sn_raw) in hl_set) and idx not in pass_ids:
+                            pass_ids.append(idx)
 
         base_lw = max(0.3, float(opts.line_width or 0.85))
         for idx in pass_ids:
             sn_val = sn_series.iloc[idx].strip()
-            is_hl = bool(hl_sn and sn_val == hl_sn)
+            is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
             if is_hl:
                 lbl = f"Selected: {sn_val}" if not hl_label_added else "_nolegend_"
                 hl_label_added = True
                 ln = ax.plot(
                     x, values.iloc[idx].to_numpy(dtype=float),
-                    color=opts.highlight_color, linewidth=2.6, alpha=1.0, zorder=8, label=lbl,
+                    color=_highlight_color_for_sn(sn_val, hl_list, opts), linewidth=2.6, alpha=1.0, zorder=8, label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_pass", lang) if not pass_label_added else "_nolegend_"
@@ -1789,22 +1886,22 @@ def render_facet_chart(
                 ln = ax.plot(
                     x, values.iloc[idx].to_numpy(dtype=float),
                     color=opts.pass_color,
-                    linewidth=0.55 if hl_sn else base_lw,
-                    alpha=0.08 if hl_sn else 0.30,
-                    zorder=1 if hl_sn else 2,
+                    linewidth=0.55 if hl_set else base_lw,
+                    alpha=0.08 if hl_set else 0.30,
+                    zorder=1 if hl_set else 2,
                     label=lbl,
                 )[0]
             ln._unit_sn = sn_val
 
         for idx in fail_ids:
             sn_val = sn_series.iloc[idx].strip()
-            is_hl = bool(hl_sn and sn_val == hl_sn)
+            is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
             if is_hl:
                 lbl = f"Selected: {sn_val}" if not hl_label_added else "_nolegend_"
                 hl_label_added = True
                 ln = ax.plot(
                     x, values.iloc[idx].to_numpy(dtype=float),
-                    color=opts.highlight_color, linewidth=2.6, alpha=1.0, zorder=8, label=lbl,
+                    color=_highlight_color_for_sn(sn_val, hl_list, opts), linewidth=2.6, alpha=1.0, zorder=8, label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_fail", lang) if not fail_label_added else "_nolegend_"
@@ -1812,9 +1909,9 @@ def render_facet_chart(
                 ln = ax.plot(
                     x, values.iloc[idx].to_numpy(dtype=float),
                     color=opts.fail_color if highlight_oos else opts.pass_color,
-                    linewidth=0.65 if hl_sn else (max(1.5, base_lw * 1.9) if highlight_oos else base_lw),
-                    alpha=0.12 if hl_sn else (0.95 if highlight_oos else 0.30),
-                    zorder=2 if hl_sn else 4,
+                    linewidth=0.65 if hl_set else (max(1.5, base_lw * 1.9) if highlight_oos else base_lw),
+                    alpha=0.12 if hl_set else (0.95 if highlight_oos else 0.30),
+                    zorder=2 if hl_set else 4,
                     label=lbl,
                 )[0]
             ln._unit_sn = sn_val
@@ -1823,7 +1920,7 @@ def render_facet_chart(
         n_total_panel = len(ids)
         n_fail_panel = len(fail_ids)
         subtitle = f" (n={n_total_panel}, Fail={n_fail_panel})" if n_total_panel else " (n=0)"
-        ax.set_title(f"{panel['title']}{subtitle}", fontsize=9.2, fontweight="bold", color=tc["text"], pad=8)
+        ax.set_title(f"{panel['title']}{subtitle}", fontsize=9.2, fontweight="bold", color=tc["text"], pad=10)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         panel_arr = values.iloc[ids].to_numpy(dtype=float) if len(ids) else np.array([], dtype=float)
@@ -1834,6 +1931,13 @@ def render_facet_chart(
             panel_total=n_total_panel,
             apply_limits=True,
         )
+        if "Per Factor" in (opts.caption_stats or ()) and len(ids):
+            p_means = np.nanmean(panel_arr, axis=0)
+            _draw_top_per_factor_means(
+                ax, x, [("Mean", p_means, opts.mean_color)],
+                tc=tc, n_cols_grid=n_cols_grid,
+                locked_y=(opts.y_min is not None or opts.y_max is not None),
+            )
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
         if r == n_rows - 1 or (r + 1, c) not in [(p["row"], p["col"]) for p in grid["panels"]]:
@@ -1959,6 +2063,13 @@ def render_boxplot_facets(
             panel_total=n_total_panel,
             apply_limits=True,
         )
+        if "Per Factor" in (opts.caption_stats or ()) and n_total_panel:
+            p_means = np.nanmean(panel_arr, axis=0)
+            _draw_top_per_factor_means(
+                ax, np.arange(len(columns)), [("Mean", p_means, opts.mean_color)],
+                tc=tc, n_cols_grid=n_cols_grid,
+                locked_y=(opts.y_min is not None or opts.y_max is not None),
+            )
 
     for r in range(n_rows):
         for c in range(n_cols_grid):
@@ -2012,7 +2123,8 @@ def render_chart(
         if id_column and id_column in data.columns
         else pd.Series([f"Row_{i + 1}" for i in range(len(data))], index=data.index)
     )
-    hl_sn = str(opts.highlighted_unit).strip() if opts.highlighted_unit else ""
+    hl_list = _active_highlight_set(opts)
+    hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
 
     base_w = min(18.0, max(12.5, 11.5 + (len(columns) * 0.08 if len(columns) > 30 else 0)))
     base_h = 7.2
@@ -2035,23 +2147,25 @@ def render_chart(
         if len(pass_ids) > sample_limit:
             sel = np.linspace(0, len(pass_ids) - 1, sample_limit, dtype=int)
             pass_ids = [pass_ids[i] for i in sel]
-            if hl_sn:
+            if hl_set:
                 for i in ids:
-                    if not bool(failed.iloc[i]) and sn_series.iloc[i].strip() == hl_sn and i not in pass_ids:
-                        pass_ids.append(i)
+                    if not bool(failed.iloc[i]):
+                        sn_raw = sn_series.iloc[i].strip()
+                        if (sn_raw in hl_set or _norm_key(sn_raw) in hl_set) and i not in pass_ids:
+                            pass_ids.append(i)
         base_lw = max(0.3, float(opts.line_width or 0.85))
         pass_lbl_done = False
         fail_lbl_done = False
         hl_lbl_done = False
         for i in pass_ids:
             sn_val = sn_series.iloc[i].strip()
-            is_hl = bool(hl_sn and sn_val == hl_sn)
+            is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
             if is_hl:
-                lbl = f"Selected: {sn_val}" if not hl_lbl_done else "_nolegend_"
+                lbl = f"Selected: {sn_val}" if (not hl_lbl_done or len(hl_list) <= 5) else "_nolegend_"
                 hl_lbl_done = True
                 ln = ax.plot(
                     x, values.iloc[i].to_numpy(dtype=float),
-                    color=opts.highlight_color, alpha=1.0, linewidth=2.6, zorder=8, label=lbl,
+                    color=_highlight_color_for_sn(sn_val, hl_list, opts), alpha=1.0, linewidth=2.6, zorder=8, label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_pass", lang) if not pass_lbl_done else "_nolegend_"
@@ -2059,21 +2173,21 @@ def render_chart(
                 ln = ax.plot(
                     x, values.iloc[i].to_numpy(dtype=float),
                     color=opts.pass_color,
-                    alpha=0.08 if hl_sn else 0.32,
-                    linewidth=0.55 if hl_sn else base_lw,
-                    zorder=1 if hl_sn else 2,
+                    alpha=0.08 if hl_set else 0.32,
+                    linewidth=0.55 if hl_set else base_lw,
+                    zorder=1 if hl_set else 2,
                     label=lbl,
                 )[0]
             ln._unit_sn = sn_val
         for i in fail_ids:
             sn_val = sn_series.iloc[i].strip()
-            is_hl = bool(hl_sn and sn_val == hl_sn)
+            is_hl = bool(hl_set and (sn_val in hl_set or _norm_key(sn_val) in hl_set))
             if is_hl:
-                lbl = f"Selected: {sn_val}" if not hl_lbl_done else "_nolegend_"
+                lbl = f"Selected: {sn_val}" if (not hl_lbl_done or len(hl_list) <= 5) else "_nolegend_"
                 hl_lbl_done = True
                 ln = ax.plot(
                     x, values.iloc[i].to_numpy(dtype=float),
-                    color=opts.highlight_color, alpha=1.0, linewidth=2.6, zorder=8, label=lbl,
+                    color=_highlight_color_for_sn(sn_val, hl_list, opts), alpha=1.0, linewidth=2.6, zorder=8, label=lbl,
                 )[0]
             else:
                 lbl = tr("legend_fail", lang) if not fail_lbl_done else "_nolegend_"
@@ -2081,9 +2195,9 @@ def render_chart(
                 ln = ax.plot(
                     x, values.iloc[i].to_numpy(dtype=float),
                     color=opts.fail_color if highlight_oos else opts.pass_color,
-                    alpha=0.12 if hl_sn else (0.95 if highlight_oos else 0.32),
-                    linewidth=0.65 if hl_sn else (max(1.5, base_lw * 1.9) if highlight_oos else base_lw),
-                    zorder=2 if hl_sn else 4,
+                    alpha=0.12 if hl_set else (0.95 if highlight_oos else 0.32),
+                    linewidth=0.65 if hl_set else (max(1.5, base_lw * 1.9) if highlight_oos else base_lw),
+                    zorder=2 if hl_set else 4,
                     label=lbl,
                 )[0]
             ln._unit_sn = sn_val
@@ -2114,6 +2228,7 @@ def render_chart(
 
     elif chart_type in ("Vendor Comparison Chart", "Average Trend Chart"):
         palette = ["#2563eb", "#059669", "#d97706", "#7c3aed", "#0891b2", "#db2777", "#4f46e5", "#65a30d"]
+        vendor_mean_rows: list[tuple[str, np.ndarray, str]] = []
         if chart_type == "Vendor Comparison Chart" and labels is not None:
             names = [n for n in labels.unique() if n != "(blank)"][:8]
             k_vendors = max(1, len(names))
@@ -2121,8 +2236,6 @@ def render_chart(
             box_w = total_w / k_vendors
             offsets = (np.arange(k_vendors) - (k_vendors - 1) / 2.0) * box_w
             x_f = x.astype(float)
-            mean_fs = 7.0 if len(columns) <= 25 else max(5.4, 7.0 - (len(columns) - 25) * 0.04)
-            step_lbl = 1 if len(columns) <= 30 else max(2, int(np.ceil(len(columns) / 28)))
 
             for idx, name in enumerate(names):
                 col_hex = palette[idx % len(palette)]
@@ -2151,21 +2264,7 @@ def render_chart(
                     marker="o", markersize=4.2, linewidth=1.9,
                     color=col_hex, label=f"{name} (n={int(v_mask.sum())})", zorder=6,
                 )
-                for pt_i in range(0, len(columns), step_lbl):
-                    if np.isfinite(means[pt_i]):
-                        ax.annotate(
-                            f"{means[pt_i]:.3g}",
-                            xy=(x_f[pt_i] + offsets[idx], means[pt_i]),
-                            xytext=(0, 6 if idx % 2 == 0 else -11),
-                            textcoords="offset points",
-                            ha="center",
-                            va="bottom" if idx % 2 == 0 else "top",
-                            fontsize=mean_fs,
-                            fontweight="bold",
-                            color=col_hex,
-                            bbox=dict(boxstyle="round,pad=0.12", facecolor=tc["ax_bg"], edgecolor="none", alpha=0.72),
-                            zorder=7,
-                        )
+                vendor_mean_rows.append((f"Mean({name})", means, col_hex))
             ax.set_xlim(-0.7, len(columns) - 0.3)
         else:
             ax.plot(x, values.mean(axis=0), marker="o", markersize=4.5, linewidth=2.0, color=opts.mean_color, label="Mean", zorder=3)
@@ -2222,19 +2321,32 @@ def render_chart(
         apply_limits=True,
     )
 
+    locked_y = opts.y_min is not None or opts.y_max is not None
+    if chart_type == "Vendor Comparison Chart" and labels is not None and vendor_mean_rows:
+        _draw_top_per_factor_means(ax, x, vendor_mean_rows, tc=tc, n_cols_grid=1, locked_y=locked_y)
+    elif chart_type in ("Multi-Line Trend Chart", "Box Plot by Vendor", "Average Trend Chart") and "Per Factor" in (opts.caption_stats or ()):
+        col_means = values.mean(axis=0).to_numpy(dtype=float)
+        _draw_top_per_factor_means(ax, x, [("Mean", col_means, opts.mean_color)], tc=tc, n_cols_grid=1, locked_y=locked_y)
+
     handles, leg_labels = ax.get_legend_handles_labels()
     if handles:
-        leg = ax.legend(
-            handles, leg_labels, loc="upper right", frameon=True,
-            facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
-        )
+        if chart_type == "Vendor Comparison Chart" and labels is not None:
+            leg = ax.legend(
+                handles, leg_labels, loc="upper left", bbox_to_anchor=(1.01, 0.90), frameon=True,
+                facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
+            )
+        else:
+            leg = ax.legend(
+                handles, leg_labels, loc="upper right", frameon=True,
+                facecolor=tc["legend_bg"], edgecolor=tc["legend_edge"], fontsize=8.5,
+            )
         for txt in leg.get_texts():
             txt.set_color(tc["text"])
 
     vendor_title = group_column or tr("all_units", lang)
     ax.set_title(
         f"{tr(f'chart_{chart_type}', lang)} — {vendor_title}",
-        fontsize=12, fontweight="bold", color=tc["text"], pad=12,
+        fontsize=12, fontweight="bold", color=tc["text"], pad=14,
     )
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -2455,28 +2567,7 @@ def render_topsub_fatp_boxplot(
         ax.plot(x + 0.16, fatp_means, color=fatp_color, linewidth=1.9, marker="o", markersize=3.2, zorder=7, label="Mean (FATP Fleet)" if (r == 0 and c == 0) else "_nolegend_")
 
         _draw_specs(ax, labels, specs_resolved, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
-
-        y_lo, y_hi = ax.get_ylim()
-        y_span = max(1e-9, y_hi - y_lo)
-        if opts.y_min is None and opts.y_max is None:
-            ax.set_ylim(y_lo, y_hi + y_span * 0.16)
-        y_lo, y_hi = ax.get_ylim()
-        y_ts_row = y_hi - (y_hi - y_lo) * 0.045
-        y_fatp_row = y_hi - (y_hi - y_lo) * 0.092
-
-        mean_fs = 6.5 if n <= 30 else max(4.8, 6.5 - (n - 30) * 0.04)
-        step = 1 if n <= 40 else max(2, int(np.ceil(n / 36)))
-        for i in range(0, n, step):
-            if np.isfinite(ts_means[i]):
-                ax.text(x[i], y_ts_row, f"{ts_means[i]:.2f}", color=ts_color, fontsize=mean_fs, ha="center", va="center", fontweight="bold")
-            if np.isfinite(fatp_means[i]):
-                ax.text(x[i], y_fatp_row, f"{fatp_means[i]:.2f}", color=fatp_color, fontsize=mean_fs, ha="center", va="center", fontweight="bold")
-        if n_rows == 1 and n_cols_grid == 1:
-            ax.text(n - 0.3, y_ts_row, "  Mean(Top Sub)", color=ts_color, fontsize=mean_fs + 0.5, ha="left", va="center", fontweight="bold")
-            ax.text(n - 0.3, y_fatp_row, "  Mean(FATP)", color=fatp_color, fontsize=mean_fs + 0.5, ha="left", va="center", fontweight="bold")
-            ax.set_xlim(-0.7, n + max(1.8, n * 0.08))
-        else:
-            ax.set_xlim(-0.7, n - 0.3)
+        ax.set_xlim(-0.7, n - 0.3)
 
         _apply_smart_xticks(ax, labels, specs_resolved, rotation=60)
         if c == 0:
@@ -2486,11 +2577,19 @@ def render_topsub_fatp_boxplot(
 
         n_panel = int(mask_arr.sum())
         if panel["title"]:
-            ax.set_title(f"{panel['title']} (n={n_panel})", fontsize=9.5, fontweight="bold", color=tc["text"], pad=8)
+            ax.set_title(f"{panel['title']} (n={n_panel})", fontsize=9.5, fontweight="bold", color=tc["text"], pad=10)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         panel_arr = fatp_vals.to_numpy(dtype=float) if n_panel else np.array([], dtype=float)
         _apply_axis_style(ax, opts, panel_values=panel_arr, panel_total=n_panel, apply_limits=True)
+        _draw_top_per_factor_means(
+            ax,
+            x,
+            [("Mean(Top Sub)", ts_means, ts_color), ("Mean(FATP)", fatp_means, fatp_color)],
+            tc=tc,
+            n_cols_grid=n_cols_grid,
+            locked_y=(opts.y_min is not None or opts.y_max is not None),
+        )
 
     for r in range(n_rows):
         for c in range(n_cols_grid):
@@ -2539,6 +2638,7 @@ def render_topsub_fatp_fail_lines(
     stretch_x: float = 1.0,
     stretch_y: float = 1.0,
     style_opts: ChartStyleOptions | None = None,
+    sn_aliases: dict[str, str] | None = None,
 ):
     """Render side-by-side trajectory panels for Fail SNs comparing Top Sub (red) vs FATP Fleet (blue)."""
     configure_matplotlib_fonts(lang)
@@ -2552,7 +2652,9 @@ def render_topsub_fatp_fail_lines(
     fatp_cols = [fc for _lbl, _ts, fc in paired_points]
     specs_resolved = specs if specs is not None else spec_limits_for_columns(labels, spec_mode, usl, target, lsl, None)
 
-    unique_sns = list(dict.fromkeys(_norm_key(s) for s in fail_sns if _norm_key(s)))
+    alias_map = {_norm_key(k): _norm_key(v) for k, v in (sn_aliases or {}).items() if _norm_key(k) and _norm_key(v)}
+    resolved_sns = [alias_map.get(_norm_key(s), _norm_key(s)) for s in fail_sns if _norm_key(s)]
+    unique_sns = list(dict.fromkeys(s for s in resolved_sns if s))
     if not unique_sns:
         fig_w, fig_h = _apply_stretch_size(12.0, 6.2, stretch_x, stretch_y)
         fig = figure if figure is not None else Figure(figsize=(fig_w, fig_h), dpi=160)
@@ -2601,20 +2703,22 @@ def render_topsub_fatp_fail_lines(
     x = np.arange(len(labels))
     fatp_color = opts.pass_color or "#2563eb"
     ts_color = opts.fail_color or "#dc2626"
-    hl_sn = _norm_key(opts.highlighted_unit) if opts.highlighted_unit else ""
+    hl_list = _active_highlight_set(opts)
+    hl_set = set(hl_list) | {_norm_key(s) for s in hl_list if _norm_key(s)}
 
     for idx_panel, sn_key in enumerate(shown_sns):
         r, c = divmod(idx_panel, n_cols_grid)
         ax = axes[r, c]
-        is_hl = bool(hl_sn and sn_key == hl_sn)
-        dim_alpha = 0.18 if (hl_sn and not is_hl) else 1.0
+        is_hl = bool(hl_set and (sn_key in hl_set or _norm_key(sn_key) in hl_set))
+        dim_alpha = 0.18 if (hl_set and not is_hl) else 1.0
         lw = 2.6 if is_hl else 1.8
+        hl_col = _highlight_color_for_sn(sn_key, hl_list, opts) if is_hl else fatp_color
 
         panel_vals_list = []
         if sn_key in fatp_numeric.index:
             y_fatp = fatp_numeric.loc[sn_key].to_numpy(dtype=float)
             panel_vals_list.append(y_fatp)
-            ln = ax.plot(x, y_fatp, color=opts.highlight_color if is_hl else fatp_color, linewidth=lw, alpha=dim_alpha, label="FATP Fleet" if idx_panel == 0 else "_nolegend_", zorder=6 if is_hl else 4)[0]
+            ln = ax.plot(x, y_fatp, color=hl_col, linewidth=lw, alpha=dim_alpha, label="FATP Fleet" if idx_panel == 0 else "_nolegend_", zorder=6 if is_hl else 4)[0]
             ln._unit_sn = sn_key
         if sn_key in ts_numeric.index:
             y_ts = ts_numeric.loc[sn_key].to_numpy(dtype=float)
@@ -2625,12 +2729,22 @@ def render_topsub_fatp_fail_lines(
         _draw_specs(ax, labels, specs_resolved, panel_cols=n_cols_grid, panel_rows=n_rows, fixed_ylim=global_ylim)
         ax.set_title(
             f"SN: {sn_key}", fontsize=9.8, fontweight="bold", color=tc["text"], pad=7,
-            bbox=dict(boxstyle="round,pad=0.25", facecolor=tc["caption_bg"], edgecolor=opts.highlight_color if is_hl else tc["caption_edge"], linewidth=1.4 if is_hl else 0.7),
+            bbox=dict(boxstyle="round,pad=0.25", facecolor=tc["caption_bg"], edgecolor=hl_col if is_hl else tc["caption_edge"], linewidth=1.4 if is_hl else 0.7),
         )
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
         panel_arr = np.concatenate(panel_vals_list) if panel_vals_list else np.array([], dtype=float)
         _apply_axis_style(ax, opts, panel_values=panel_arr, panel_total=1, apply_limits=True)
+        if "Per Factor" in (opts.caption_stats or ()) and panel_vals_list:
+            rows_pf = []
+            if sn_key in fatp_numeric.index:
+                rows_pf.append(("FATP", fatp_numeric.loc[sn_key].to_numpy(dtype=float), hl_col))
+            if sn_key in ts_numeric.index:
+                rows_pf.append(("TopSub", ts_numeric.loc[sn_key].to_numpy(dtype=float), ts_color))
+            _draw_top_per_factor_means(
+                ax, x, rows_pf, tc=tc, n_cols_grid=n_cols_grid,
+                locked_y=(opts.y_min is not None or opts.y_max is not None),
+            )
         if c == 0:
             ax.set_ylabel(tr("axis_meas_value", lang), fontsize=8.5, color=tc["muted"])
         if r == n_rows - 1:

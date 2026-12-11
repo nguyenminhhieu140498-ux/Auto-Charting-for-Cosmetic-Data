@@ -50,6 +50,8 @@ from version import APP_DISPLAY_TITLE
 
 JMP_CMAP_NAME = "JMP Blue-Gray-Red"
 JMP_COLORMAP_STOPS = ["#2b4bff", "#798bff", "#c8c8cd", "#e86464", "#ff1a1a"]
+SCAN_CMAP_NAME = "3D Scan Rainbow"
+SCAN_COLORMAP_STOPS = ["#0b24fb", "#1b75ff", "#22e5ff", "#22e642", "#f7f022", "#ff8c1a", "#ff2a2a"]
 
 _LOC_XYZ_RE = re.compile(
     r"Location\s+X\s*[\t,;]\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"
@@ -81,7 +83,95 @@ class FlatnessDataset:
 def _get_colormap(name: str) -> Colormap:
     if name == JMP_CMAP_NAME:
         return LinearSegmentedColormap.from_list(JMP_CMAP_NAME, JMP_COLORMAP_STOPS)
+    if name == SCAN_CMAP_NAME:
+        return LinearSegmentedColormap.from_list(SCAN_CMAP_NAME, SCAN_COLORMAP_STOPS, N=14)
     return colormaps[name].copy()
+
+
+def _rounded_rect_mask(gx: np.ndarray, gy: np.ndarray, x0: float, x1: float, y0: float, y1: float, radius: float) -> np.ndarray:
+    """Boolean mask True inside a rounded rectangle [x0, x1] x [y0, y1] with corner radius."""
+    r = max(0.0, min(radius, (x1 - x0) * 0.25, (y1 - y0) * 0.25))
+    inside = (gx >= x0) & (gx <= x1) & (gy >= y0) & (gy <= y1)
+    if r <= 0.0:
+        return inside
+    cx_lo, cx_hi = x0 + r, x1 - r
+    cy_lo, cy_hi = y0 + r, y1 - r
+    dx = np.maximum(0.0, np.maximum(cx_lo - gx, gx - cx_hi))
+    dy = np.maximum(0.0, np.maximum(cy_lo - gy, gy - cy_hi))
+    return inside & ((dx * dx + dy * dy) <= (r * r + 1e-9))
+
+
+def _build_3d_scan_surface(
+    point_cloud: tuple[np.ndarray, np.ndarray, np.ndarray] | None,
+    z_grid: np.ndarray,
+    x_edges: np.ndarray | None,
+    y_edges: np.ndarray | None,
+    case_type: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Construct a high-res 3D scan surface mesh with rounded chassis and TC Trackpad/Keyboard cutouts."""
+    arr = np.asarray(z_grid, dtype=float)
+    ny_g, nx_g = arr.shape
+    if x_edges is not None and y_edges is not None and len(x_edges) == nx_g + 1 and len(y_edges) == ny_g + 1:
+        x0, x1 = float(x_edges[0]), float(x_edges[-1])
+        y0, y1 = float(y_edges[0]), float(y_edges[-1])
+    elif case_type == "Top Case":
+        x0, x1, y0, y1 = -150.0, 150.0, -200.0, 0.0
+    else:
+        x0, x1, y0, y1 = -150.0, 150.0, -100.0, 100.0
+
+    nx_m, ny_m = 120, 80
+    gx_1d = np.linspace(x0, x1, nx_m)
+    gy_1d = np.linspace(y0, y1, ny_m)
+    gx, gy = np.meshgrid(gx_1d, gy_1d)
+
+    min_dist = None
+    if point_cloud is not None and len(point_cloud[0]) > 0:
+        px, py, pz = point_cloud
+        valid = np.isfinite(px) & np.isfinite(py) & np.isfinite(pz)
+        px, py, pz = px[valid], py[valid], pz[valid]
+        # Subsample if very large (e.g. Mean across 14 units) for fast responsive 3D rendering
+        if len(px) > 600:
+            step = max(1, len(px) // 500)
+            px, py, pz = px[::step], py[::step], pz[::step]
+        dx = gx[..., None] - px[None, None, :]
+        dy = gy[..., None] - py[None, None, :]
+        d2 = dx * dx + dy * dy
+        min_dist = np.sqrt(np.min(d2, axis=2))
+        w = 1.0 / (d2 + 16.0) ** 1.5
+        gz = np.sum(w * pz[None, None, :], axis=2) / np.sum(w, axis=2)
+    else:
+        # Smoothly interpolate from coarse grid finite centers
+        xc = np.linspace(x0, x1, nx_g)
+        yc = np.linspace(y0, y1, ny_g)
+        xxc, yyc = np.meshgrid(xc, yc)
+        fin = np.isfinite(arr)
+        px, py, pz = xxc[fin], yyc[fin], arr[fin]
+        dx = gx[..., None] - px[None, None, :]
+        dy = gy[..., None] - py[None, None, :]
+        d2 = dx * dx + dy * dy
+        w = 1.0 / (d2 + 25.0) ** 1.5
+        gz = np.sum(w * pz[None, None, :], axis=2) / np.sum(w, axis=2)
+
+    span_x = x1 - x0
+    span_y = y1 - y0
+    mask = _rounded_rect_mask(gx, gy, x0, x1, y0, y1, radius=min(span_x, span_y) * 0.055)
+
+    if case_type == "Top Case":
+        # Hollow out Keyboard & Trackpad cutouts cleanly
+        if x0 <= -120 and x1 >= 120 and y0 <= -180 and y1 >= -10:
+            kb_cut = (gx >= -130.0) & (gx <= 130.0) & (gy >= -174.0) & (gy <= -98.0)
+            tp_cut = (gx >= -52.0) & (gx <= 52.0) & (gy >= -76.0) & (gy <= -24.0)
+            mask &= ~(kb_cut | tp_cut)
+        else:
+            # Generic proportional Top Case cutouts
+            kb_cut = (gx >= x0 + 0.08 * span_x) & (gx <= x1 - 0.08 * span_x) & (gy >= y0 + 0.13 * span_y) & (gy <= y0 + 0.51 * span_y)
+            tp_cut = (gx >= x0 + 0.33 * span_x) & (gx <= x1 - 0.33 * span_x) & (gy >= y0 + 0.62 * span_y) & (gy <= y0 + 0.88 * span_y)
+            mask &= ~(kb_cut | tp_cut)
+        if min_dist is not None:
+            mask &= min_dist <= max(span_x, span_y) * 0.11
+
+    gz_masked = np.where(mask, gz, np.nan)
+    return gx, gy, gz_masked
 
 
 def _is_excel_binary(path: Path) -> bool:
@@ -603,6 +693,7 @@ def render_flatness_heatmap(
     x_edges: np.ndarray | None = None,
     y_edges: np.ndarray | None = None,
     unit_label: str = "",
+    point_cloud: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
     theme: str = "light",
     lang: str = DEFAULT_LANGUAGE,
     figure: Figure | None = None,
@@ -638,20 +729,52 @@ def render_flatness_heatmap(
     binned_mode = x_edges is not None and y_edges is not None and len(x_edges) == nx + 1 and len(y_edges) == ny + 1
 
     if view_3d:
+        scan_cmap_name = SCAN_CMAP_NAME if cmap == JMP_CMAP_NAME else cmap
+        scan_cm = _get_colormap(scan_cmap_name).with_extremes(bad=(0.0, 0.0, 0.0, 0.0))
+        fig.patch.set_facecolor("#070b14")
         ax = fig.add_subplot(111, projection="3d")
-        ax.set_facecolor(tc["ax_bg"])
-        if binned_mode:
-            xc = 0.5 * (x_edges[:-1] + x_edges[1:])
-            yc = 0.5 * (y_edges[:-1] + y_edges[1:])
-            gx, gy = np.meshgrid(xc, yc)
-        else:
-            gx, gy = np.meshgrid(np.arange(nx), np.arange(ny))
-        z_plot = np.where(np.isfinite(arr), arr, np.nanmean(finite))
-        surf = ax.plot_surface(gx, gy, z_plot, cmap=cm, vmin=vmin, vmax=vmax, edgecolor="none", alpha=0.92)
-        ax.set_zlim(vmin, vmax)
-        ax.set_zlabel("Z (Flatness)", color=tc["muted"])
-        ax.tick_params(colors=tc["muted"])
-        cbar = fig.colorbar(surf, ax=ax, shrink=0.72, pad=0.08)
+        ax.set_facecolor("#070b14")
+        gx, gy, z_plot = _build_3d_scan_surface(point_cloud, arr, x_edges, y_edges, case_type)
+        surf = ax.plot_surface(
+            gx, gy, z_plot,
+            cmap=scan_cm,
+            vmin=vmin,
+            vmax=vmax,
+            rstride=1,
+            cstride=1,
+            linewidth=0,
+            antialiased=True,
+            shade=False,
+        )
+        # Bottom Case: add subtle 4 corner rubber-foot rings at top-level Z
+        if case_type == "Bottom Case":
+            x0, x1 = float(gx.min()), float(gx.max())
+            y0, y1 = float(gy.min()), float(gy.max())
+            foot_x = [x0 + 0.08 * (x1 - x0), x1 - 0.08 * (x1 - x0), x0 + 0.08 * (x1 - x0), x1 - 0.08 * (x1 - x0)]
+            foot_y = [y0 + 0.12 * (y1 - y0), y0 + 0.12 * (y1 - y0), y1 - 0.12 * (y1 - y0), y1 - 0.12 * (y1 - y0)]
+            foot_z = [vmax + 0.01 * max(1e-3, vmax - vmin)] * 4
+            ax.scatter(foot_x, foot_y, foot_z, s=160, facecolors="#e2e8f0", edgecolors="#64748b", linewidths=1.5, depthshade=False, zorder=10)
+
+        ax.set_zlim(vmin - 0.05 * max(1e-3, vmax - vmin), vmax + 0.05 * max(1e-3, vmax - vmin))
+        ax.set_box_aspect((float(gx.max() - gx.min()), float(gy.max() - gy.min()), max(30.0, 0.22 * float(gx.max() - gx.min()))))
+        ax.view_init(elev=68, azim=-90)
+        ax.set_axis_off()
+        ax.text2D(
+            0.50, 0.50,
+            f"Flatness: {flatness:.3f} mm",
+            transform=ax.transAxes,
+            ha="center", va="center",
+            fontsize=10.5, fontweight="bold", color="#0f172a",
+            bbox=dict(boxstyle="round,pad=0.35", facecolor="#fffbeb", edgecolor="#f59e0b", linewidth=1.4, alpha=0.94),
+        )
+        cbar = fig.colorbar(surf, ax=ax, shrink=0.72, pad=0.04)
+        cbar.ax.tick_params(colors="#e2e8f0")
+        cbar.set_label("Z Height (mm)", color="#e2e8f0")
+        unit_prefix = f"{unit_label} — " if unit_label else ""
+        kpi_text = f"Flatness (Max-Min): {flatness:.4g}   |   Min: {d_min:.4g}   |   Max: {d_max:.4g}   |   Mean: {d_mean:.4g}   |   SD: {d_sd:.4g}"
+        ax.set_title(f"{unit_prefix}{case_type} 3D Scan Flatness\n{kpi_text}", fontsize=11.5, fontweight="bold", color="#f8fafc", pad=10)
+        fig.tight_layout()
+        return fig
     elif binned_mode:
         ax = fig.add_subplot(111)
         ax.set_facecolor(tc["ax_bg"])
@@ -891,7 +1014,7 @@ class FlatnessHeatmapWindow(QMainWindow):
         cmap_row = QHBoxLayout()
         cmap_row.addWidget(QLabel("Colormap:"))
         self.cmap_combo = QComboBox()
-        self.cmap_combo.addItems([JMP_CMAP_NAME, "coolwarm", "RdYlBu_r", "jet", "turbo", "viridis", "plasma"])
+        self.cmap_combo.addItems([JMP_CMAP_NAME, SCAN_CMAP_NAME, "coolwarm", "RdYlBu_r", "jet", "turbo", "viridis", "plasma"])
         self.cmap_combo.currentTextChanged.connect(lambda *_: self._rerender())
         cmap_row.addWidget(self.cmap_combo, 1)
         z_lay.addLayout(cmap_row)
@@ -1099,6 +1222,12 @@ class FlatnessHeatmapWindow(QMainWindow):
         self._rerender(force=True)
         set_status_message(self.status_lbl, self._t("hm_status_built"), "ok")
 
+    def _current_point_cloud(self) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        if self._dataset is None or not self._dataset.point_clouds:
+            return None
+        key = self.slice_combo.currentText()
+        return self._dataset.point_clouds.get(key)
+
     def _rerender(self, force: bool = False) -> None:
         if self._dataset is None or (self._figure is None and not force):
             return
@@ -1120,6 +1249,7 @@ class FlatnessHeatmapWindow(QMainWindow):
                 x_edges=self._dataset.x_edges,
                 y_edges=self._dataset.y_edges,
                 unit_label=self.slice_combo.currentText(),
+                point_cloud=self._current_point_cloud(),
                 theme=get_current_theme(),
                 lang=self._lang,
                 figure=self._figure,

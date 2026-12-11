@@ -653,12 +653,20 @@ class TopSubComparisonWindow(QMainWindow):
         fh = QHBoxLayout()
         self.fail_title = QLabel()
         self.fail_title.setObjectName("sectionHeader")
-        self.btn_clear_fail = QPushButton()
+        self.btn_fail_show_all = QPushButton(self._t("btn_show_all_fail"))
+        self.btn_fail_show_all.setObjectName("miniLinkButton")
+        self.btn_fail_show_all.clicked.connect(lambda: self.fail_table.selectAll())
+        self.btn_clear_fail = QPushButton(self._t("btn_clear_fail_none"))
         self.btn_clear_fail.setObjectName("miniLinkButton")
         self.btn_clear_fail.clicked.connect(lambda: self.fail_table.clearSelection())
         fh.addWidget(self.fail_title)
         fh.addStretch(1)
+        fh.addWidget(self.btn_fail_show_all)
         fh.addWidget(self.btn_clear_fail)
+        self.fail_search_edit = QLineEdit()
+        self.fail_search_edit.setPlaceholderText(self._t("fail_search_ph"))
+        self.fail_search_edit.textChanged.connect(self._filter_fail_table)
+        self.fail_search_edit.returnPressed.connect(self._select_fail_by_text)
         self.fail_hint = QLabel()
         self.fail_hint.setObjectName("subtleHint")
         self.fail_table = QTableWidget()
@@ -668,6 +676,7 @@ class TopSubComparisonWindow(QMainWindow):
         self.fail_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.fail_table.itemSelectionChanged.connect(self._on_fail_selection_changed)
         fc_layout.addLayout(fh)
+        fc_layout.addWidget(self.fail_search_edit)
         fc_layout.addWidget(self.fail_hint)
         fc_layout.addWidget(self.fail_table, 1)
         tables_splitter.addWidget(fail_card)
@@ -825,7 +834,9 @@ class TopSubComparisonWindow(QMainWindow):
         self.vendor_summary_title.setText(self._t("vendor_commonality_title"))
         self.fail_title.setText(self._t("fail_sn_title"))
         self.fail_hint.setText(self._t("fail_sn_hint"))
-        self.btn_clear_fail.setText(self._t("clear_fail_sel"))
+        self.btn_fail_show_all.setText(self._t("btn_show_all_fail"))
+        self.btn_clear_fail.setText(self._t("btn_clear_fail_none"))
+        self.fail_search_edit.setPlaceholderText(self._t("fail_search_ph"))
         self.version.setText(self._t("version_footer", app_name=APP_NAME, version=APP_VERSION_TAG, author=APP_AUTHOR))
 
         if self._chart_names:
@@ -1348,10 +1359,16 @@ class TopSubComparisonWindow(QMainWindow):
             self._last_failures = fail_sn_list(fatp_canon, labels, fatp_sn_key, specs)
             self._last_specs = specs
 
-            # Collect failing normalized SNs from FATP (and Top Sub)
+            # Collect failing normalized SNs from FATP (and Top Sub) + map display SN -> __unit_key
             fail_vals = fatp_canon[labels].apply(pd.to_numeric, errors="coerce")
             fail_row_mask = compute_row_fail_mask(fail_vals, labels, specs=specs)
             all_fail_sns = fatp_filt.loc[fail_row_mask, "__unit_key"].astype(str).tolist()
+            fail_sn_to_unit_key: dict[str, str] = {}
+            if fatp_sn_key in fatp_filt.columns and "__unit_key" in fatp_filt.columns:
+                for disp_sn, uk in zip(fatp_filt[fatp_sn_key].astype(str), fatp_filt["__unit_key"].astype(str)):
+                    nk = _norm_key(disp_sn)
+                    if nk and _norm_key(uk):
+                        fail_sn_to_unit_key[nk] = _norm_key(uk)
 
             self._build_context = {
                 "ts_df": ts_filt,
@@ -1363,6 +1380,7 @@ class TopSubComparisonWindow(QMainWindow):
                 "lsl": lsl,
                 "spec_mode": spec_mode,
                 "all_fail_sns": all_fail_sns,
+                "fail_sn_to_unit_key": fail_sn_to_unit_key,
                 "chart_names": chart_names,
                 "vendor": vendor,
                 "facet": facet,
@@ -1376,7 +1394,11 @@ class TopSubComparisonWindow(QMainWindow):
             self._fail_selection_ready = False
             self._show_table(self.fail_table, fail_sn_summary_table(self._last_failures))
             self.fail_table.clearSelection()
+            self._filter_fail_table(self.fail_search_edit.text())
             self._fail_selection_ready = True
+
+            unit_sns = fatp_filt["__unit_key"].astype(str).str.strip().tolist() if "__unit_key" in fatp_filt.columns else []
+            self.jmp_controls.set_available_units(unit_sns)
 
             self._rerender_all_charts()
 
@@ -1392,12 +1414,39 @@ class TopSubComparisonWindow(QMainWindow):
     def _selected_fail_sns(self) -> list[str]:
         if self.fail_table.selectionModel() is None:
             return []
+        alias_map = (self._build_context or {}).get("fail_sn_to_unit_key", {})
         res = []
         for idx in self.fail_table.selectionModel().selectedRows():
             it = self.fail_table.item(idx.row(), 0)
             if it is not None and it.text().strip():
-                res.append(_norm_key(it.text()))
+                nk = _norm_key(it.text())
+                res.append(alias_map.get(nk, nk))
         return res
+
+    def _filter_fail_table(self, text: str) -> None:
+        tokens = [t.strip().casefold() for t in text.replace(";", ",").split(",") if t.strip()]
+        for r in range(self.fail_table.rowCount()):
+            it = self.fail_table.item(r, 0)
+            sn = it.text().strip().casefold() if it else ""
+            it_pos = self.fail_table.item(r, 1)
+            pos = it_pos.text().strip().casefold() if it_pos else ""
+            visible = True if not tokens else any(tok in sn or tok in pos for tok in tokens)
+            self.fail_table.setRowHidden(r, not visible)
+
+    def _select_fail_by_text(self) -> None:
+        raw = self.fail_search_edit.text().strip()
+        if not raw:
+            return
+        tokens = [t.strip().casefold() for t in raw.replace(";", ",").split(",") if t.strip()]
+        self._fail_selection_ready = False
+        self.fail_table.clearSelection()
+        for r in range(self.fail_table.rowCount()):
+            it = self.fail_table.item(r, 0)
+            sn = it.text().strip().casefold() if it else ""
+            if any(tok == sn or tok in sn for tok in tokens):
+                self.fail_table.selectRow(r)
+        self._fail_selection_ready = True
+        self._on_fail_selection_changed()
 
     def _on_fail_selection_changed(self) -> None:
         if not self._fail_selection_ready or self._build_context is None:
@@ -1446,6 +1495,7 @@ class TopSubComparisonWindow(QMainWindow):
                     spec_mode=ctx["spec_mode"], figure=fig, lang=self._lang,
                     stretch_x=self._stretch_x, stretch_y=self._stretch_y,
                     style_opts=style_opts,
+                    sn_aliases=ctx.get("fail_sn_to_unit_key"),
                 )
             figures[cname] = fig
 
@@ -1614,6 +1664,9 @@ class TopSubComparisonWindow(QMainWindow):
         self.summary_table.clear()
         self.summary_table.setRowCount(0)
         self.summary_table.setColumnCount(0)
+        self.fail_search_edit.clear()
+        self.jmp_controls.set_available_units([])
+        self.jmp_controls.clear_highlight()
         self.fail_table.clear()
         self.fail_table.setRowCount(0)
         self.fail_table.setColumnCount(0)

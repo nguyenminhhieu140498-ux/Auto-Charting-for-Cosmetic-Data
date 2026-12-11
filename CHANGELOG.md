@@ -3,6 +3,14 @@
 All notable changes to **Auto Charting for Cosmetic Data** are documented here.
 Each update increments `APP_VERSION` in `version.py` and tags the release (`vX.Y.Z`).
 
+## v2.4.0 — 2026-12-11
+### Top-Strip Per-Factor Means, Multi-SN Highlight, TopSub Fail Fix & 3D Scan Model
+- **Top-Strip Per-Factor Means:** Moved all per-point mean values (Vendor Comparison, TopSub vs FATP Boxplot, and `Per Factor` Caption Box option) into a clean non-overlapping header strip above the plot with adaptive stride for dense X points.
+- **Collapsible JMP Controls & Multi-SN Highlight:** Added collapse/expand toggle to `JMPChartControlsBar`, plus a scrollable checkable Unit SN list and direct comma-separated SN search/input to highlight one or multiple units simultaneously.
+- **Fail SN Search & Show All / None:** Added live search/input + `Show All` and `None` buttons to the Fail SN table in both Main App and TopSub vs FATP windows.
+- **TopSub vs FATP Fail Trajectory Fix:** Fixed Fail SN selection mapping (`fatp_sn_key` -> `__unit_key`) via `sn_aliases` so selecting Fail SNs in the table reliably renders their TopSub vs FATP trajectories.
+- **3D Scan Flatness Model:** Upgraded `view_3d=True` in `flatness_heatmap.py` with discrete 14-band `3D Scan Rainbow` colormap, rounded chassis silhouette, Bottom Case rubber-foot markers, and hollowed-out Top Case Keyboard & Trackpad cutouts.
+
 ## v2.3.0 — 2026-12-11
 ### Interactive JMP Controls, Flatness Heatmap, Dark Mode & TopSub Parity
 - **Vendor Breakdown Sync & Flexible Faceting:** Independent vendor/breakdown filter refresh preserving user selections across auto-map; supports row-only, column-only, and same-field breakdowns without empty cross-panels.
